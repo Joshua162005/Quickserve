@@ -1,0 +1,20 @@
+Options -Indexes
+
+# Enable URL rewriting
+RewriteEngine On
+
+# Allow direct access to existing files and directories
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+
+# Redirect all other requests to index.html
+RewriteRule ^(.*)$ index.html [L,QSA]
+
+# Set correct MIME types
+AddType application/json .json
+AddType text/css .css
+AddType application/javascript .js
+
+# PHP settings
+php_flag display_errors Off
+php_value max_execution_time 60
