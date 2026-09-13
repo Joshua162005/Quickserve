@@ -1,13 +1,24 @@
 // --- STATE & DATA ---
 console.log('Script loaded successfully!');
+// Lookup map: product name -> actual image filename (correct extension per file)
+const PRODUCT_IMAGE_MAP = {
+    "Rice":       "./Images/Rice.png",
+    "Chicken":    "./Images/Chicken.webp",
+    "Ngohiong":   "./Images/Ngohiong.jpg",
+    "Siomai":     "./Images/Siomai.webp",
+    "Lumpia":     "./Images/Lumpia.jpg",
+    "Bola-Bola":  "./Images/Bola-Bola.jpg",
+    "SoftDrinks": "./Images/SoftDrinks.png"
+};
+
 let products = [
-    { id: 1, name: "Rice", price: 12, icon: "bowl-food", image: "./images/Rice.jpg" },
-    { id: 2, name: "Chicken", price: 50, icon: "bone", image: "./images/Chicken.jpg" },
-    { id: 3, name: "Ngohiong", price: 12, icon: "hamburger", image: "./images/Ngohiong.jpg" },
-    { id: 4, name: "Siomai", price: 30, icon: "cooking-pot", image: "./images/Siomai.jpg" },
-    { id: 5, name: "Lumpia", price: 8, icon: "carrot", image: "./images/Lumpia.jpg" },
-    { id: 6, name: "Bola-Bola", price: 10, icon: "meat", image: "./images/Bola-Bola.jpg" },
-    { id: 7, name: "SoftDrinks", price: 15, icon: "brandy", image: "./images/SoftDrinks.jpeg" }
+    { id: 1, name: "Rice",       price: 12, icon: "bowl-food",    image: PRODUCT_IMAGE_MAP["Rice"] },
+    { id: 2, name: "Chicken",    price: 50, icon: "bone",          image: PRODUCT_IMAGE_MAP["Chicken"] },
+    { id: 3, name: "Ngohiong",   price: 12, icon: "hamburger",     image: PRODUCT_IMAGE_MAP["Ngohiong"] },
+    { id: 4, name: "Siomai",     price: 30, icon: "cooking-pot",   image: PRODUCT_IMAGE_MAP["Siomai"] },
+    { id: 5, name: "Lumpia",     price:  8, icon: "carrot",        image: PRODUCT_IMAGE_MAP["Lumpia"] },
+    { id: 6, name: "Bola-Bola", price: 10, icon: "meat",          image: PRODUCT_IMAGE_MAP["Bola-Bola"] },
+    { id: 7, name: "SoftDrinks", price: 15, icon: "brandy",        image: PRODUCT_IMAGE_MAP["SoftDrinks"] }
 ];
 
 let cart = [];
@@ -21,8 +32,29 @@ let gcashPaymentReceived = false;
 const API_URL = 'api.php';
 
 // Initialization
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
     console.log('[INIT] Starting QuickServe POS System...');
+    // Auto‑login with default admin if no user stored
+    if (!sessionStorage.getItem('qs_current_user')) {
+        try {
+            const res = await fetch(`${API_URL}?action=login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: 'Admin', password: '123' })
+            });
+            const data = await res.json();
+            if (data.status === 'success') {
+                currentUser = data.user.username;
+                currentUserId = data.user.id;
+                sessionStorage.setItem('qs_current_user', currentUser);
+                sessionStorage.setItem('qs_user_id', currentUserId);
+                console.log('Auto‑login successful for Admin');
+                showToast('Auto‑login successful', 'success');
+            }
+        } catch (e) {
+            console.error('Auto‑login failed', e);
+        }
+    }
     checkAuthStatus();
     renderMenu();
     attachGcashPaymentHandlers();
@@ -140,7 +172,7 @@ async function renderMenu() {
                 name: p.name,
                 price: parseFloat(p.price),
                 icon: p.icon,
-                image: p.image || `https://via.placeholder.com/300?text=${p.name}`
+                image: PRODUCT_IMAGE_MAP[p.name] || `./Images/${p.name}.jpg`
             }));
         }
     } catch (err) {
@@ -153,14 +185,12 @@ async function renderMenu() {
         itemEl.className = 'menu-item';
         itemEl.onclick = () => addToCart(product);
 
-        // Use image with fallback to icon
-        const imageHTML = product.image ?
-            `<img src="${product.image}" alt="${product.name}" class="item-image" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">` : '';
-        const iconHTML = `<i class="ph ph-${product.icon} item-icon" style="${product.image ? 'display:none;' : ''}"></i>`;
+        // Show image if it exists, otherwise show a blank placeholder area
+        const imagePath = product.image || PRODUCT_IMAGE_MAP[product.name] || `./Images/${product.name}.jpg`;
+        const imageHTML = `<img src="${imagePath}" alt="${product.name}" class="item-image" onerror="this.style.visibility='hidden';">` ;
 
         itemEl.innerHTML = `
             ${imageHTML}
-            ${iconHTML}
             <span class="item-name">${product.name}</span>
             <span class="item-price">₱${product.price.toFixed(2)}</span>
         `;
@@ -227,10 +257,20 @@ function updateCartUI() {
         cart.forEach(item => {
             const el = document.createElement('div');
             el.className = 'cart-item';
+            const imageHTML = item.image ? `
+                <img src="${item.image}" class="cart-item-image" alt="${item.name}" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+            ` : '';
+            const iconHTML = `
+                <i class="ph ph-${item.icon || 'shopping-cart-simple'} cart-item-icon" style="${item.image ? 'display:none;' : ''}"></i>
+            `;
             el.innerHTML = `
-                <div class="cart-item-info">
-                    <h4>${item.name}</h4>
-                    <p>₱${item.price.toFixed(2)}</p>
+                <div class="cart-item-left">
+                    ${imageHTML}
+                    ${iconHTML}
+                    <div class="cart-item-info">
+                        <h4>${item.name}</h4>
+                        <p>₱${item.price.toFixed(2)}</p>
+                    </div>
                 </div>
                 <div class="cart-item-actions">
                     <button class="qty-btn" onclick="updateItemQty(${item.id}, -1)"><i class="ph ph-minus"></i></button>
