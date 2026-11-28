@@ -13,16 +13,17 @@ WORKDIR /var/www/html
 # Copy all project files
 COPY . .
 
-# Set Apache to allow .htaccess overrides
+# Set Apache to allow .htaccess overrides and allow www-data to write SQLite fallback DB
 RUN echo '<Directory /var/www/html>\n\
     Options Indexes FollowSymLinks\n\
     AllowOverride All\n\
     Require all granted\n\
 </Directory>' > /etc/apache2/conf-available/quickserve.conf \
-    && a2enconf quickserve
+    && a2enconf quickserve \
+    && chown -R www-data:www-data /var/www/html
 
-# Expose port 80
+# Expose port 80 (Render injects $PORT at runtime)
 EXPOSE 80
 
-# Start Apache in foreground
-CMD ["apache2-foreground"]
+# Configure Apache to listen on $PORT (defaults to 80) and start in foreground
+CMD ["sh", "-c", "PORT=${PORT:-80}; printf 'Listen %s\\n' \"$PORT\" > /etc/apache2/ports.conf && sed -ri \"s/<VirtualHost \\*:[0-9]+>/<VirtualHost *:$PORT>/\" /etc/apache2/sites-available/000-default.conf && exec apache2-foreground"]

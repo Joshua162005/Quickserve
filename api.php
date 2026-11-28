@@ -61,10 +61,11 @@ if ($validUser) {
         
         $count = 0;
         foreach ($data as $t) {
-            $stmt = $conn->prepare("INSERT INTO transactions (user_id, transaction_code, total, method, items, created_at, sync_status) VALUES (?, ?, ?, ?, ?, ?, 'online')");
+            $stmt = $conn->prepare("INSERT INTO transactions (user_id, table_number, transaction_code, total, method, items, created_at, sync_status) VALUES (?, ?, ?, ?, ?, ?, ?, 'online')");
             $userId = isset($t->user_id) ? $t->user_id : null;
+            $tableNumber = isset($t->table_number) ? $t->table_number : null;
             $itemsJson = json_encode($t->items);
-            if ($stmt->execute([$userId, $t->transaction_code, $t->total, $t->method, $itemsJson, $t->date])) {
+            if ($stmt->execute([$userId, $tableNumber, $t->transaction_code, $t->total, $t->method, $itemsJson, $t->date])) {
                 $count++;
             }
         }

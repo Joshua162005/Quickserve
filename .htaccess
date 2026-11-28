@@ -12,6 +12,7 @@ RewriteRule ^(.*)$ index.html [L,QSA]
 
 # Set correct MIME types
 AddType application/json .json
+AddType application/manifest+json .webmanifest
 AddType text/css .css
 AddType application/javascript .js
 

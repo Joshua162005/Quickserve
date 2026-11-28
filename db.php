@@ -50,4 +50,10 @@ try {
         }
     }
 }
+
+try {
+    $conn->exec("ALTER TABLE transactions ADD COLUMN table_number VARCHAR(20) NULL");
+} catch (PDOException $e) {
+    // Existing databases already have this column.
+}
 ?>

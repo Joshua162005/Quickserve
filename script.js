@@ -27,6 +27,9 @@ let currentUserId = null;
 let currentPaymentMethod = 'cash';
 let gcashCameraScanner = null;
 let gcashPaymentReceived = false;
+let isGuestOrder = false;
+let guestTableNumber = '';
+let guestReturnToPOS = false;
 
 // --- API CONFIG ---
 const API_URL = 'api.php';
@@ -34,46 +37,50 @@ const API_URL = 'api.php';
 // Initialization
 document.addEventListener('DOMContentLoaded', async () => {
     console.log('[INIT] Starting QuickServe POS System...');
-    // Auto‑login with default admin if no user stored
-    if (!sessionStorage.getItem('qs_current_user')) {
-        try {
-            const res = await fetch(`${API_URL}?action=login`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: 'Admin', password: '123' })
-            });
-            const data = await res.json();
-            if (data.status === 'success') {
-                currentUser = data.user.username;
-                currentUserId = data.user.id;
-                sessionStorage.setItem('qs_current_user', currentUser);
-                sessionStorage.setItem('qs_user_id', currentUserId);
-                console.log('Auto‑login successful for Admin');
-                showToast('Auto‑login successful', 'success');
-            }
-        } catch (e) {
-            console.error('Auto‑login failed', e);
-        }
-    }
     checkAuthStatus();
     renderMenu();
     attachGcashPaymentHandlers();
     console.log('[INIT] System ready');
 });
 
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js').catch((error) => {
+            console.error('QuickServe offline shell could not be registered:', error);
+        });
+    });
+}
+
 const authSection = document.getElementById('auth-section');
 const posSection = document.getElementById('pos-section');
 const loginForm = document.getElementById('login-form');
+const adminLoginPanel = document.getElementById('admin-login-panel');
+const adminPortalBtn = document.getElementById('admin-portal-btn');
 const registerForm = document.getElementById('register-form');
 
 const menuGrid = document.getElementById('menu-grid');
-const cartItemsContainer = document.getElementById('cart-items');
-const emptyCartView = document.getElementById('empty-cart');
-const itemCountText = document.getElementById('item-count');
-const subtotalText = document.getElementById('subtotal');
-const grandTotalText = document.getElementById('grand-total');
-const checkoutBtn = document.getElementById('checkout-btn');
-console.log('Checkout button found:', checkoutBtn);
+const customerMenuGrid = document.getElementById('customer-menu-grid');
+
+function getActiveCartView() {
+    if (isGuestOrder) {
+        return {
+            items: document.getElementById('customer-cart-items'),
+            empty: document.getElementById('customer-empty-cart'),
+            count: document.getElementById('customer-item-count'),
+            subtotal: document.getElementById('customer-subtotal'),
+            total: document.getElementById('customer-grand-total'),
+            checkout: document.getElementById('customer-checkout-btn')
+        };
+    }
+    return {
+        items: document.getElementById('cart-items'),
+        empty: document.getElementById('empty-cart'),
+        count: document.getElementById('item-count'),
+        subtotal: document.getElementById('subtotal'),
+        total: document.getElementById('grand-total'),
+        checkout: document.getElementById('checkout-btn')
+    };
+}
 
 // Modals
 const checkoutModal = document.getElementById('checkout-modal');
@@ -103,6 +110,11 @@ loginForm.addEventListener('submit', async (e) => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ username, password })
         });
+
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+
         const data = await res.json();
         if (data.status === 'success') {
             currentUser = data.user.username;
@@ -113,10 +125,11 @@ loginForm.addEventListener('submit', async (e) => {
             loginForm.reset();
             showPOS();
         } else {
-            showToast("Invalid credentials!", "error");
+            showToast(data.message || "Invalid credentials!", "error");
         }
     } catch (err) {
-        showToast("Server error. Please try again.", "error");
+        console.error('Admin login error:', err);
+        showToast("Server error. Please run the app with PHP and use Admin / 123.", "error");
     }
 });
 
@@ -128,6 +141,18 @@ document.getElementById('logout-btn').addEventListener('click', () => {
     showAuth();
     showToast("Logged out successfully.", "success");
 });
+
+if (adminPortalBtn) {
+    adminPortalBtn.addEventListener('click', () => {
+        if (adminLoginPanel) {
+            adminLoginPanel.classList.remove('hidden');
+        }
+        const usernameInput = document.getElementById('login-username');
+        if (usernameInput) {
+            setTimeout(() => usernameInput.focus(), 100);
+        }
+    });
+}
 
 function checkAuthStatus() {
     const sessionUser = sessionStorage.getItem('qs_current_user');
@@ -142,11 +167,24 @@ function checkAuthStatus() {
 
 function showAuth() {
     posSection.classList.add('hidden');
+    document.getElementById('customer-section').classList.add('hidden');
+    if (adminLoginPanel) {
+        adminLoginPanel.classList.add('hidden');
+    }
+    if (loginForm) {
+        loginForm.reset();
+    }
     authSection.classList.remove('hidden');
+    const navBadge = document.getElementById('nav-alert-count');
+    if (navBadge) {
+        navBadge.classList.add('hidden');
+    }
 }
 
 function showPOS() {
+    isGuestOrder = false;
     authSection.classList.add('hidden');
+    document.getElementById('customer-section').classList.add('hidden');
     document.getElementById('admin-section').classList.add('hidden');
     posSection.classList.remove('hidden');
     document.getElementById('current-user').innerText = `Welcome, ${currentUser}`;
@@ -159,7 +197,36 @@ function showPOS() {
             adminBtn.classList.add('hidden');
         }
     }
+
+    renderAdminNotifications();
 }
+
+function showCustomerOrdering() {
+    guestReturnToPOS = Boolean(currentUser);
+    isGuestOrder = true;
+    guestTableNumber = '';
+    cart = [];
+    document.getElementById('customer-table-number').value = '';
+    authSection.classList.add('hidden');
+    posSection.classList.add('hidden');
+    document.getElementById('admin-section').classList.add('hidden');
+    document.getElementById('customer-section').classList.remove('hidden');
+    updateCartUI();
+    renderMenu();
+}
+
+document.getElementById('customer-order-btn').addEventListener('click', showCustomerOrdering);
+document.getElementById('customer-exit-btn').addEventListener('click', () => {
+    isGuestOrder = false;
+    cart = [];
+    updateCartUI();
+    if (guestReturnToPOS) {
+        showPOS();
+    } else {
+        showAuth();
+    }
+});
+document.getElementById('nav-customer-btn').addEventListener('click', showCustomerOrdering);
 
 // --- POS & CART SYSTEM ---
 async function renderMenu() {
@@ -179,22 +246,21 @@ async function renderMenu() {
         console.log("Falling back to default menu");
     }
 
-    menuGrid.innerHTML = '';
-    products.forEach(product => {
-        const itemEl = document.createElement('div');
-        itemEl.className = 'menu-item';
-        itemEl.onclick = () => addToCart(product);
-
-        // Show image if it exists, otherwise show a blank placeholder area
-        const imagePath = product.image || PRODUCT_IMAGE_MAP[product.name] || `./Images/${product.name}.jpg`;
-        const imageHTML = `<img src="${imagePath}" alt="${product.name}" class="item-image" onerror="this.style.visibility='hidden';">` ;
-
-        itemEl.innerHTML = `
-            ${imageHTML}
-            <span class="item-name">${product.name}</span>
-            <span class="item-price">₱${product.price.toFixed(2)}</span>
-        `;
-        menuGrid.appendChild(itemEl);
+    [menuGrid, customerMenuGrid].filter(Boolean).forEach(grid => {
+        grid.innerHTML = '';
+        products.forEach(product => {
+            const itemEl = document.createElement('div');
+            itemEl.className = 'menu-item';
+            itemEl.onclick = () => addToCart(product);
+            const imagePath = product.image || PRODUCT_IMAGE_MAP[product.name] || `./Images/${product.name}.jpg`;
+            const imageHTML = `<img src="${imagePath}" alt="${product.name}" class="item-image" onerror="this.style.visibility='hidden';">`;
+            itemEl.innerHTML = `
+                ${imageHTML}
+                <span class="item-name">${product.name}</span>
+                <span class="item-price">₱${product.price.toFixed(2)}</span>
+            `;
+            grid.appendChild(itemEl);
+        });
     });
 }
 
@@ -212,8 +278,9 @@ function addToCart(product) {
     updateCartUI();
 
     // Add visual feedback pulse
-    checkoutBtn.style.transform = 'scale(1.05)';
-    setTimeout(() => checkoutBtn.style.transform = 'scale(1)', 200);
+    const checkout = getActiveCartView().checkout;
+    checkout.style.transform = 'scale(1.05)';
+    setTimeout(() => checkout.style.transform = 'scale(1)', 200);
 }
 
 function updateItemQty(productId, change) {
@@ -228,6 +295,7 @@ function updateItemQty(productId, change) {
 }
 
 function updateCartUI() {
+    const { items: cartItemsContainer, empty: emptyCartView, count: itemCountText, subtotal: subtotalText, total: grandTotalText, checkout: checkoutBtn } = getActiveCartView();
     const totalItems = cart.reduce((sum, item) => sum + item.qty, 0);
     const totalAmount = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
 
@@ -240,7 +308,7 @@ function updateCartUI() {
     if (cart.length === 0) {
         emptyCartView.style.display = 'flex';
         Array.from(cartItemsContainer.children).forEach(child => {
-            if (child.id !== 'empty-cart') child.remove();
+            if (child !== emptyCartView) child.remove();
         });
         checkoutBtn.disabled = true;
         console.log('Cart is empty, button disabled');
@@ -251,7 +319,7 @@ function updateCartUI() {
 
         // Remove existing cart items before re-rendering
         Array.from(cartItemsContainer.children).forEach(child => {
-            if (child.id !== 'empty-cart') child.remove();
+            if (child !== emptyCartView) child.remove();
         });
 
         cart.forEach(item => {
@@ -286,7 +354,18 @@ function updateCartUI() {
 
 // --- CHECKOUT & PAYMENT ---
 console.log('Adding checkout button event listener');
-checkoutBtn.addEventListener('click', () => {
+function openCheckout() {
+    if (isGuestOrder) {
+        const tableInput = document.getElementById('customer-table-number');
+        const tableNumber = tableInput.value.trim();
+        if (!tableNumber || !Number.isInteger(Number(tableNumber)) || Number(tableNumber) < 1) {
+            tableInput.setCustomValidity('Enter a valid table number.');
+            tableInput.reportValidity();
+            return;
+        }
+        tableInput.setCustomValidity('');
+        guestTableNumber = tableNumber;
+    }
     console.log('Checkout button clicked!');
     console.log('Cart contents:', cart);
     console.log('Total amount:', cart.reduce((sum, item) => sum + (item.price * item.qty), 0));
@@ -303,10 +382,16 @@ checkoutBtn.addEventListener('click', () => {
     document.querySelectorAll('.pay-method').forEach(b => b.classList.remove('active'));
     document.querySelector('[data-method="cash"]').classList.add('active');
     document.getElementById('cash-input-section').classList.remove('hidden');
+    document.getElementById('gcash-input-section').classList.add('hidden');
+    document.getElementById('gcash-demo-notice').classList.add('hidden');
 
     checkoutModal.classList.remove('hidden');
     console.log('Modal should now be visible');
     resetPaymentUI();
+}
+
+document.querySelectorAll('.checkout-trigger').forEach(button => {
+    button.addEventListener('click', openCheckout);
 });
 
 document.querySelector('.close-modal').addEventListener('click', () => {
@@ -377,13 +462,31 @@ function finalizeTransaction(total, paid, change) {
     document.getElementById('receipt-code').innerText = transactionCode;
 
     const transactionData = {
-        user_id: currentUserId,
+        user_id: isGuestOrder ? null : currentUserId,
+        table_number: isGuestOrder ? guestTableNumber : null,
         transaction_code: transactionCode,
         date: now.toISOString(),
         total: total,
         method: currentPaymentMethod,
-        items: cart.map(i => ({ name: i.name, qty: i.qty, price: i.price }))
+        items: cart.map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+        payment_confirmed: false
     };
+
+    if (isGuestOrder) {
+        addAdminNotification({
+            id: transactionCode,
+            table_number: guestTableNumber,
+            total: total,
+            method: currentPaymentMethod,
+            items: cart.map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+            status: 'pending',
+            created_at: now.toISOString()
+        });
+    }
+
+    const receiptTable = document.getElementById('receipt-table-number');
+    receiptTable.innerText = isGuestOrder ? `Table ${guestTableNumber}` : '';
+    receiptTable.classList.toggle('hidden', !isGuestOrder);
 
     fetch(`${API_URL}?action=sync_transactions`, {
         method: 'POST',
@@ -421,83 +524,19 @@ function finalizeTransaction(total, paid, change) {
     receiptModal.classList.remove('hidden');
 }
 
-document.getElementById('new-transaction-btn').addEventListener('click', () => {
-    receiptModal.classList.add('hidden');
-    cart = [];
-    updateCartUI();
-});
-
-document.getElementById('print-receipt-btn').addEventListener('click', () => {
+document.getElementById('print-receipt-btn')?.addEventListener('click', () => {
     window.print();
 });
 
-document.getElementById('download-receipt-btn').addEventListener('click', () => {
-    const receiptEl = document.querySelector('.receipt-card');
-    if (!receiptEl) return;
-    const code = document.getElementById('receipt-code').innerText;
-
-    // Build a clean plain-text receipt for Word
-    const date = document.getElementById('receipt-date').innerText;
-    const total = document.getElementById('receipt-total').innerText;
-    const paid = document.getElementById('receipt-paid').innerText;
-    const change = document.getElementById('receipt-change').innerText;
-
-    // Collect item rows
-    let itemRows = '';
-    document.querySelectorAll('#receipt-items .receipt-item-row').forEach(row => {
-        const name = row.querySelector('.receipt-item-name')?.innerText || '';
-        const qty = row.querySelector('.receipt-item-qty')?.innerText || '';
-        const price = row.querySelector('.receipt-item-price')?.innerText || '';
-        itemRows += `<tr><td>${name}</td><td style="text-align:center">${qty}</td><td style="text-align:right">${price}</td></tr>`;
-    });
-
-    const htmlSource = `
-        <html xmlns:o='urn:schemas-microsoft-com:office:office'
-              xmlns:w='urn:schemas-microsoft-com:office:word'
-              xmlns='http://www.w3.org/TR/REC-html40'>
-        <head><meta charset='utf-8'><title>QuickServe Receipt</title>
-        <style>
-            body { font-family: 'Courier New', Courier, monospace; text-align: center; margin: 40px; }
-            h1  { font-size: 24pt; margin-bottom: 4px; }
-            p   { margin: 2px 0; color: #555; }
-            table { width: 100%; border-collapse: collapse; margin: 20px 0; text-align: left; }
-            thead tr { border-bottom: 1px solid #000; }
-            th, td { padding: 6px 4px; font-size: 10pt; }
-            .total-row { font-weight: bold; font-size: 12pt; border-top: 1px solid #000; }
-            .muted { color: #555; font-size: 10pt; }
-        </style>
-        </head><body>
-        <h1>🍗 QuickServe</h1>
-        <p>Official Receipt</p>
-        <p style="color:#888; font-size:9pt">${date} &nbsp;|&nbsp; <b>${code}</b></p>
-        <table>
-            <thead><tr><th>Item</th><th style="text-align:center">Qty</th><th style="text-align:right">Amount</th></tr></thead>
-            <tbody>${itemRows}</tbody>
-        </table>
-        <table>
-            <tr class="total-row"><td>Total Due</td><td style="text-align:right">${total}</td></tr>
-            <tr class="muted"><td>Amount Paid</td><td style="text-align:right">${paid}</td></tr>
-            <tr class="muted"><td>Change</td><td style="text-align:right">${change}</td></tr>
-        </table>
-        <p style="margin-top:20px; font-weight:bold; color:green">✔ PAYMENT CONFIRMED</p>
-        <p style="font-size:9pt; color:#888">Thank you for dining with us!</p>
-        </body></html>`;
-
-    const blob = new Blob(['\ufeff', htmlSource], { type: 'application/msword' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `Receipt_${code.replace(/[\s/]+/g, '_')}.doc`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+document.getElementById('close-receipt-btn')?.addEventListener('click', () => {
+    receiptModal.classList.add('hidden');
 });
 
 // --- GCash QR / Barcode Payment ---
 function generateGcashQrPayload() {
     const totalAmount = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
-    const payload = `QUICKSERVE|GCASH|${currentUser || 'CASHIER'}|${totalAmount.toFixed(2)}|${Date.now()}`;
+    const tableLabel = isGuestOrder ? `|TABLE ${guestTableNumber}` : '';
+    const payload = `QUICKSERVE|GCASH${tableLabel}|${isGuestOrder ? 'CUSTOMER' : (currentUser || 'CASHIER')}|${totalAmount.toFixed(2)}|${Date.now()}`;
     return payload;
 }
 
@@ -535,6 +574,12 @@ function attachGcashPaymentHandlers() {
                 document.getElementById('gcash-input-section').classList.remove('hidden');
                 renderGcashPaymentQr();
             }
+            document.getElementById('gcash-demo-notice').classList.toggle('hidden', currentPaymentMethod !== 'gcash');
+            document.getElementById('gcash-scan-btn').classList.toggle('hidden', isGuestOrder);
+            document.getElementById('gcash-generate-btn').classList.toggle('hidden', isGuestOrder);
+            document.getElementById('gcash-payment-received-btn').innerHTML = isGuestOrder
+                ? '<i class="ph ph-check-circle"></i> I have completed payment'
+                : '<i class="ph ph-check-circle"></i> Payment Received';
         });
     });
 
@@ -738,6 +783,156 @@ document.getElementById('nav-about-btn')?.addEventListener('click', () => {
 });
 
 // --- ADMIN DASHBOARD LOGIC ---
+const ADMIN_NOTIFICATIONS_KEY = 'qs_admin_notifications';
+
+function getAdminNotifications() {
+    try {
+        return JSON.parse(localStorage.getItem(ADMIN_NOTIFICATIONS_KEY)) || [];
+    } catch (err) {
+        return [];
+    }
+}
+
+function setAdminNotifications(notifications) {
+    localStorage.setItem(ADMIN_NOTIFICATIONS_KEY, JSON.stringify(notifications));
+}
+
+function addAdminNotification(order) {
+    const notifications = getAdminNotifications();
+    const entry = {
+        id: order.id || `order-${Date.now()}`,
+        table_number: order.table_number || 'Walk-in',
+        total: Number(order.total || 0),
+        method: order.method || 'cash',
+        items: Array.isArray(order.items) ? order.items : [],
+        status: order.status || 'pending',
+        created_at: order.created_at || new Date().toISOString()
+    };
+
+    const filtered = notifications.filter(item => item.id !== entry.id);
+    filtered.unshift(entry);
+    setAdminNotifications(filtered.slice(0, 20));
+    renderAdminNotifications();
+}
+
+function confirmAdminNotification(id) {
+    const notifications = getAdminNotifications();
+    const updated = notifications.map(item => {
+        if (item.id === id) {
+            return { ...item, status: 'confirmed', confirmed_at: new Date().toISOString() };
+        }
+        return item;
+    });
+
+    setAdminNotifications(updated);
+
+    const transactions = JSON.parse(localStorage.getItem('qs_transactions')) || [];
+    const transactionIndex = transactions.findIndex(t => t.transaction_code === id || t.transaction_code === String(id));
+    if (transactionIndex >= 0) {
+        transactions[transactionIndex].payment_confirmed = true;
+        localStorage.setItem('qs_transactions', JSON.stringify(transactions));
+    }
+
+    showToast('Payment confirmed. Customer order has been received.', 'success');
+    updateAdminDashboard();
+}
+
+function renderAdminNotifications() {
+    const list = document.getElementById('admin-notifications-list');
+    const countBadge = document.getElementById('admin-notification-count');
+    const navBadge = document.getElementById('nav-alert-count');
+    const navList = document.getElementById('nav-alerts-list');
+    const navBtn = document.getElementById('nav-alerts-btn');
+
+    const notifications = getAdminNotifications();
+    const pendingCount = notifications.filter(item => item.status !== 'confirmed').length;
+
+    if (countBadge) {
+        countBadge.innerText = pendingCount;
+        countBadge.classList.toggle('hidden', pendingCount === 0);
+    }
+
+    if (navBadge) {
+        navBadge.innerText = pendingCount;
+        navBadge.classList.toggle('hidden', pendingCount === 0);
+    }
+
+    if (navBtn) {
+        navBtn.classList.remove('hidden');
+    }
+
+    if (navList) {
+        if (!notifications.length) {
+            navList.innerHTML = '<p class="empty-notification">No pending customer orders.</p>';
+        } else {
+            navList.innerHTML = notifications.map(item => {
+                const isConfirmed = item.status === 'confirmed';
+                const orderSummary = (item.items || []).map(orderItem => `${orderItem.name || 'Item'} x${orderItem.qty || 1}`).join(', ') || 'No items listed';
+                return `
+                    <div class="nav-alert-item ${isConfirmed ? 'confirmed' : 'pending'}">
+                        <strong>Table ${item.table_number}</strong>
+                        <p>${orderSummary}</p>
+                        <div class="nav-alert-meta">
+                            <span>₱${Number(item.total || 0).toFixed(2)}</span>
+                            <span>${(item.method || 'cash').toUpperCase()}</span>
+                        </div>
+                        <button class="btn btn-primary admin-confirm-btn" data-id="${item.id}" ${isConfirmed ? 'disabled' : ''}>
+                            ${isConfirmed ? 'Payment Confirmed' : 'Confirm Payment'}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+
+            navList.querySelectorAll('.admin-confirm-btn').forEach(btn => {
+                btn.addEventListener('click', () => confirmAdminNotification(btn.dataset.id));
+            });
+        }
+    }
+
+    if (!list) return;
+
+    if (!notifications.length) {
+        list.innerHTML = '<p class="empty-notification">No pending customer orders.</p>';
+        return;
+    }
+
+    list.innerHTML = notifications.map(item => {
+        const orderSummary = (item.items || []).map(orderItem => `${orderItem.name || 'Item'} x${orderItem.qty || 1}`).join(', ') || 'No items listed';
+        const isConfirmed = item.status === 'confirmed';
+
+        return `
+            <div class="admin-notification-item ${isConfirmed ? 'confirmed' : 'pending'}">
+                <div class="admin-notification-header">
+                    <div>
+                        <strong>Table ${item.table_number}</strong>
+                        <span>${new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    </div>
+                    <span class="admin-notification-status ${isConfirmed ? 'confirmed' : 'pending'}">${isConfirmed ? 'Confirmed' : 'Pending'}</span>
+                </div>
+                <p>${orderSummary}</p>
+                <div class="admin-notification-meta">
+                    <span>₱${Number(item.total || 0).toFixed(2)}</span>
+                    <span>${(item.method || 'cash').toUpperCase()}</span>
+                </div>
+                <button class="btn btn-primary admin-confirm-btn" data-id="${item.id}" ${isConfirmed ? 'disabled' : ''}>
+                    ${isConfirmed ? 'Payment Confirmed' : 'Confirm Payment'}
+                </button>
+            </div>
+        `;
+    }).join('');
+
+    list.querySelectorAll('.admin-confirm-btn').forEach(btn => {
+        btn.addEventListener('click', () => confirmAdminNotification(btn.dataset.id));
+    });
+}
+
+document.getElementById('nav-alerts-btn')?.addEventListener('click', () => {
+    const panel = document.getElementById('nav-alerts-panel');
+    if (panel) {
+        panel.classList.toggle('hidden');
+    }
+});
+
 document.getElementById('nav-admin-btn')?.addEventListener('click', () => {
     document.getElementById('pos-section').classList.add('hidden');
     document.getElementById('admin-section').classList.remove('hidden');
@@ -785,6 +980,8 @@ function updateAdminDashboard() {
     document.getElementById('yearly-income').innerText = `₱${yearlyIncome.toFixed(2)}`;
     document.getElementById('yearly-salary').innerText = `₱${calcSalary(yearlyIncome).toFixed(2)}`;
 
+    renderAdminNotifications();
+
     // Recent Transactions
     const tbody = document.getElementById('admin-transactions');
     const noTxMsg = document.getElementById('no-transactions-msg');
@@ -799,11 +996,17 @@ function updateAdminDashboard() {
         const recent = transactions.slice(-10).reverse();
 
         recent.forEach(t => {
+            const orderText = Array.isArray(t.items) && t.items.length
+                ? t.items.map(item => `${item.name || 'Item'} x${item.qty || item.quantity || 1}`).join(', ')
+                : 'No items';
+            const tableText = t.table_number ? `Table ${t.table_number}` : 'Walk-in';
             const tr = document.createElement('tr');
             tr.innerHTML = `
                 <td>${new Date(t.date).toLocaleDateString()} ${new Date(t.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
+                <td>${tableText}</td>
+                <td style="max-width: 240px; white-space: normal;">${orderText}</td>
                 <td style="text-transform: capitalize;">${t.method}</td>
-                <td class="text-success" style="font-weight: 600;">₱${t.total.toFixed(2)}</td>
+                <td class="text-success" style="font-weight: 600;">₱${Number(t.total || 0).toFixed(2)}</td>
             `;
             tbody.appendChild(tr);
         });

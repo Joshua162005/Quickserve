@@ -8,3 +8,5 @@ Thumbs.db
 # Local dev files - do not push
 quickserve.db
 router.php
+.vscode/
+*.lnk

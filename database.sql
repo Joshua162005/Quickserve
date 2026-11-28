@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE TABLE IF NOT EXISTS transactions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id INT,
+    table_number VARCHAR(20) NULL,
     transaction_code VARCHAR(100),
     total DECIMAL(10, 2) NOT NULL,
     method VARCHAR(50) NOT NULL,
