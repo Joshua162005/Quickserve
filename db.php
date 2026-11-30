@@ -51,6 +51,52 @@ try {
     }
 }
 
+if ($conn->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+    $stmt = $conn->query("SELECT COUNT(*) AS cnt FROM products");
+    $productCount = (int)$stmt->fetch(PDO::FETCH_ASSOC)['cnt'];
+    if ($productCount === 0) {
+        $products = [
+            ['Rice', 12, 'bowl-food'],
+            ['Chicken', 50, 'bone'],
+            ['Ngohiong', 12, 'hamburger'],
+            ['Siomai', 30, 'cooking-pot'],
+            ['Lumpia', 8, 'carrot'],
+            ['Bola-Bola', 10, 'meat'],
+            ['SoftDrinks', 15, 'brandy']
+        ];
+        $insertProduct = $conn->prepare("INSERT INTO products (name, price, base_price, icon) VALUES (?, ?, ?, ?)");
+        foreach ($products as $product) {
+            $insertProduct->execute([$product[0], $product[1], $product[1], $product[2]]);
+        }
+    }
+}
+
+if ($conn->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+    $conn->exec("CREATE TABLE IF NOT EXISTS customer_orders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_code TEXT UNIQUE NOT NULL,
+        table_number TEXT NOT NULL,
+        total REAL NOT NULL,
+        items TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at TEXT NOT NULL,
+        confirmed_at TEXT NULL,
+        estimated_ready_at TEXT NULL
+    )");
+} else {
+    $conn->exec("CREATE TABLE IF NOT EXISTS customer_orders (
+        id INTEGER AUTO_INCREMENT PRIMARY KEY,
+        order_code VARCHAR(100) UNIQUE NOT NULL,
+        table_number VARCHAR(20) NOT NULL,
+        total DECIMAL(10, 2) NOT NULL,
+        items JSON NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'pending',
+        created_at DATETIME NOT NULL,
+        confirmed_at DATETIME NULL,
+        estimated_ready_at DATETIME NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
 try {
     $conn->exec("ALTER TABLE transactions ADD COLUMN table_number VARCHAR(20) NULL");
 } catch (PDOException $e) {

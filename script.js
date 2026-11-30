@@ -30,6 +30,9 @@ let gcashPaymentReceived = false;
 let isGuestOrder = false;
 let guestTableNumber = '';
 let guestReturnToPOS = false;
+let activeCustomerOrderId = sessionStorage.getItem('qs_active_customer_order_id') || '';
+let customerOrderSyncErrorLogged = false;
+let customerOrderSyncInProgress = false;
 
 // --- API CONFIG ---
 const API_URL = 'api.php';
@@ -204,18 +207,41 @@ function showPOS() {
 function showCustomerOrdering() {
     guestReturnToPOS = Boolean(currentUser);
     isGuestOrder = true;
-    guestTableNumber = '';
     cart = [];
-    document.getElementById('customer-table-number').value = '';
+    activeCustomerOrderId = sessionStorage.getItem('qs_active_customer_order_id') || '';
+    const activeOrder = getAdminNotifications().find(order => order.id === activeCustomerOrderId);
+    if (activeCustomerOrderId) {
+        renderCustomerOrderConfirmation(activeOrder || {
+            id: activeCustomerOrderId,
+            table_number: sessionStorage.getItem('qs_active_customer_table') || '',
+            total: 0,
+            status: 'pending'
+        });
+    } else {
+        guestTableNumber = '';
+        document.getElementById('customer-table-number').value = '';
+        document.getElementById('customer-cover').classList.remove('hidden');
+        document.getElementById('customer-order-content').classList.add('hidden');
+        document.getElementById('customer-order-confirmation').classList.add('hidden');
+        document.querySelector('.customer-pos-layout').classList.remove('hidden');
+    }
     authSection.classList.add('hidden');
     posSection.classList.add('hidden');
     document.getElementById('admin-section').classList.add('hidden');
     document.getElementById('customer-section').classList.remove('hidden');
     updateCartUI();
     renderMenu();
+    if (activeCustomerOrderId) {
+        syncCustomerOrdersFromServer();
+    }
 }
 
 document.getElementById('customer-order-btn').addEventListener('click', showCustomerOrdering);
+document.getElementById('customer-start-order-btn').addEventListener('click', () => {
+    document.getElementById('customer-cover').classList.add('hidden');
+    document.getElementById('customer-order-content').classList.remove('hidden');
+    document.getElementById('customer-table-number').focus();
+});
 document.getElementById('customer-exit-btn').addEventListener('click', () => {
     isGuestOrder = false;
     cart = [];
@@ -266,6 +292,9 @@ async function renderMenu() {
 
 function addToCart(product) {
     console.log('Adding to cart:', product);
+    if (isGuestOrder) {
+        document.getElementById('customer-order-confirmation').classList.add('hidden');
+    }
     const existing = cart.find(item => item.id === product.id);
     if (existing) {
         existing.qty += 1;
@@ -356,15 +385,8 @@ function updateCartUI() {
 console.log('Adding checkout button event listener');
 function openCheckout() {
     if (isGuestOrder) {
-        const tableInput = document.getElementById('customer-table-number');
-        const tableNumber = tableInput.value.trim();
-        if (!tableNumber || !Number.isInteger(Number(tableNumber)) || Number(tableNumber) < 1) {
-            tableInput.setCustomValidity('Enter a valid table number.');
-            tableInput.reportValidity();
-            return;
-        }
-        tableInput.setCustomValidity('');
-        guestTableNumber = tableNumber;
+        submitCustomerOrder();
+        return;
     }
     console.log('Checkout button clicked!');
     console.log('Cart contents:', cart);
@@ -390,8 +412,122 @@ function openCheckout() {
     resetPaymentUI();
 }
 
+async function submitCustomerOrder() {
+    const tableInput = document.getElementById('customer-table-number');
+    const submitButton = document.getElementById('customer-checkout-btn');
+    const tableNumber = tableInput.value.trim();
+    if (!tableNumber || !Number.isInteger(Number(tableNumber)) || Number(tableNumber) < 1) {
+        tableInput.setCustomValidity('Enter a valid table number.');
+        tableInput.reportValidity();
+        return;
+    }
+    if (cart.length === 0) return;
+    if (window.location.protocol === 'file:') {
+        showToast('Open QuickServe with start_quickserve.bat before submitting an order.', 'error');
+        return;
+    }
+
+    tableInput.setCustomValidity('');
+    submitButton.disabled = true;
+    try {
+        const response = await fetch(`${API_URL}?action=create_customer_order`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                table_number: tableNumber,
+                items: cart.map(item => ({ id: item.id, qty: item.qty }))
+            })
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'success' || !result.order) {
+            throw new Error(result.message || `HTTP ${response.status}`);
+        }
+
+        const order = result.order;
+        guestTableNumber = String(order.table_number);
+        activeCustomerOrderId = order.order_code;
+        sessionStorage.setItem('qs_active_customer_order_id', activeCustomerOrderId);
+        sessionStorage.setItem('qs_active_customer_table', guestTableNumber);
+
+        const notification = {
+            ...order,
+            id: order.order_code,
+            method: 'cash',
+            order_type: 'customer_order'
+        };
+        addAdminNotification(notification);
+        renderCustomerOrderConfirmation(notification, false);
+        cart = [];
+        updateCartUI();
+        document.getElementById('customer-order-confirmation').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        showToast('Order submitted. Please prepare the exact cash amount.', 'success');
+    } catch (error) {
+        console.error('Customer order could not be submitted:', error);
+        showToast(error.message || 'Unable to submit your order. Please check your connection and try again.', 'error');
+    } finally {
+        submitButton.disabled = cart.length === 0;
+    }
+}
+
+function renderCustomerOrderConfirmation(order, notifyOnConfirmation) {
+    const orderCode = order.order_code || order.id;
+    const tableNumber = String(order.table_number || sessionStorage.getItem('qs_active_customer_table') || '');
+    const total = Number(order.total || 0);
+    const isConfirmed = order.status === 'confirmed';
+    const priorStatus = sessionStorage.getItem('qs_active_customer_order_status');
+    const readyAt = order.estimated_ready_at ? new Date(order.estimated_ready_at) : null;
+
+    activeCustomerOrderId = orderCode;
+    guestTableNumber = tableNumber;
+    sessionStorage.setItem('qs_active_customer_order_id', orderCode);
+    sessionStorage.setItem('qs_active_customer_table', tableNumber);
+    sessionStorage.setItem('qs_active_customer_order_status', order.status || 'pending');
+
+    document.getElementById('customer-table-number').value = tableNumber;
+    document.getElementById('customer-cover').classList.add('hidden');
+    document.getElementById('customer-order-content').classList.remove('hidden');
+    document.getElementById('customer-order-confirmation').classList.remove('hidden');
+    document.querySelector('.customer-pos-layout').classList.add('hidden');
+    document.querySelector('#customer-order-confirmation h2').innerText = isConfirmed ? 'Order confirmed' : 'Order submitted';
+    document.getElementById('customer-order-confirmation-details').innerText =
+        `Order ${orderCode} for Table ${tableNumber}.`;
+    document.getElementById('customer-order-confirmation-total').innerText = `₱${total.toFixed(2)}`;
+
+    const statusMessage = document.getElementById('customer-order-status-message');
+    const readyTime = document.getElementById('customer-order-ready-time');
+    if (isConfirmed) {
+        statusMessage.innerText = 'Your order is confirmed. Please wait about 5 minutes while it is prepared, and bring the exact cash amount shown above.';
+        if (readyAt && !Number.isNaN(readyAt.getTime())) {
+            readyTime.innerText = readyAt.getTime() <= Date.now()
+                ? 'The estimated 5-minute wait has passed. Please check with staff.'
+                : `Estimated ready around ${readyAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`;
+            readyTime.classList.remove('hidden');
+        } else {
+            readyTime.innerText = 'Estimated preparation time: about 5 minutes from confirmation.';
+            readyTime.classList.remove('hidden');
+        }
+        if (notifyOnConfirmation && priorStatus !== 'confirmed') {
+            showToast('Your order is confirmed. Please wait about 5 minutes and prepare the exact cash amount.', 'success');
+        }
+    } else {
+        statusMessage.innerText = 'Waiting for staff to confirm your order. Prepare the exact cash amount shown.';
+        readyTime.innerText = '';
+        readyTime.classList.add('hidden');
+    }
+}
+
 document.querySelectorAll('.checkout-trigger').forEach(button => {
     button.addEventListener('click', openCheckout);
+});
+
+document.getElementById('customer-new-order-btn').addEventListener('click', () => {
+    sessionStorage.removeItem('qs_active_customer_order_id');
+    sessionStorage.removeItem('qs_active_customer_table');
+    sessionStorage.removeItem('qs_active_customer_order_status');
+    activeCustomerOrderId = '';
+    document.getElementById('customer-order-confirmation').classList.add('hidden');
+    document.querySelector('.customer-pos-layout').classList.remove('hidden');
+    document.getElementById('customer-menu-grid').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
 document.querySelector('.close-modal').addEventListener('click', () => {
@@ -764,6 +900,15 @@ function applyTheme(theme) {
         document.getElementById('theme-light')?.classList.remove('active');
     }
     localStorage.setItem('qs_theme', theme);
+
+    const customerThemeButton = document.getElementById('customer-theme-btn');
+    if (customerThemeButton) {
+        const nextTheme = theme === 'light' ? 'dark' : 'light';
+        const icon = nextTheme === 'light' ? 'sun' : 'moon';
+        customerThemeButton.innerHTML = `<i class="ph ph-${icon}" aria-hidden="true"></i>`;
+        customerThemeButton.title = `Switch to ${nextTheme} mode`;
+        customerThemeButton.setAttribute('aria-label', `Switch to ${nextTheme} mode`);
+    }
 }
 
 // Load saved theme
@@ -772,6 +917,9 @@ applyTheme(savedTheme);
 
 document.getElementById('theme-dark')?.addEventListener('click', () => applyTheme('dark'));
 document.getElementById('theme-light')?.addEventListener('click', () => applyTheme('light'));
+document.getElementById('customer-theme-btn')?.addEventListener('click', () => {
+    applyTheme(document.body.classList.contains('light-mode') ? 'dark' : 'light');
+});
 
 // --- MAIN NAV LOGIC ---
 document.getElementById('nav-home-btn')?.addEventListener('click', () => {
@@ -806,6 +954,7 @@ function addAdminNotification(order) {
         method: order.method || 'cash',
         items: Array.isArray(order.items) ? order.items : [],
         status: order.status || 'pending',
+        order_type: order.order_type || 'payment',
         created_at: order.created_at || new Date().toISOString()
     };
 
@@ -815,8 +964,42 @@ function addAdminNotification(order) {
     renderAdminNotifications();
 }
 
-function confirmAdminNotification(id) {
+async function confirmAdminNotification(id) {
     const notifications = getAdminNotifications();
+    const order = notifications.find(item => item.id === id);
+    if (order && order.order_type === 'customer_order') {
+        try {
+            const response = await fetch(`${API_URL}?action=confirm_customer_order`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ order_code: id })
+            });
+            const result = await response.json();
+            if (!response.ok || result.status !== 'success' || !result.order) {
+                throw new Error(result.message || `HTTP ${response.status}`);
+            }
+
+            const confirmedOrder = {
+                ...result.order,
+                id: result.order.order_code,
+                method: 'cash',
+                order_type: 'customer_order'
+            };
+            const updated = getAdminNotifications().map(item => item.id === id ? confirmedOrder : item);
+            setAdminNotifications(updated);
+            renderAdminNotifications();
+            if (isGuestOrder && activeCustomerOrderId === id) {
+                renderCustomerOrderConfirmation(confirmedOrder, true);
+            }
+            showToast('Customer order confirmed. The customer will be notified.', 'success');
+            updateAdminDashboard();
+        } catch (error) {
+            console.error('Customer order confirmation failed:', error);
+            showToast('Unable to confirm this order. Please try again.', 'error');
+        }
+        return;
+    }
+
     const updated = notifications.map(item => {
         if (item.id === id) {
             return { ...item, status: 'confirmed', confirmed_at: new Date().toISOString() };
@@ -867,6 +1050,9 @@ function renderAdminNotifications() {
         } else {
             navList.innerHTML = notifications.map(item => {
                 const isConfirmed = item.status === 'confirmed';
+                const actionLabel = item.order_type === 'customer_order'
+                    ? (isConfirmed ? 'Order Confirmed' : 'Confirm Order')
+                    : (isConfirmed ? 'Payment Confirmed' : 'Confirm Payment');
                 const orderSummary = (item.items || []).map(orderItem => `${orderItem.name || 'Item'} x${orderItem.qty || 1}`).join(', ') || 'No items listed';
                 return `
                     <div class="nav-alert-item ${isConfirmed ? 'confirmed' : 'pending'}">
@@ -874,10 +1060,10 @@ function renderAdminNotifications() {
                         <p>${orderSummary}</p>
                         <div class="nav-alert-meta">
                             <span>₱${Number(item.total || 0).toFixed(2)}</span>
-                            <span>${(item.method || 'cash').toUpperCase()}</span>
+                            <span>${item.order_type === 'customer_order' ? 'CASH DUE' : (item.method || 'cash').toUpperCase()}</span>
                         </div>
                         <button class="btn btn-primary admin-confirm-btn" data-id="${item.id}" ${isConfirmed ? 'disabled' : ''}>
-                            ${isConfirmed ? 'Payment Confirmed' : 'Confirm Payment'}
+                            ${actionLabel}
                         </button>
                     </div>
                 `;
@@ -899,6 +1085,10 @@ function renderAdminNotifications() {
     list.innerHTML = notifications.map(item => {
         const orderSummary = (item.items || []).map(orderItem => `${orderItem.name || 'Item'} x${orderItem.qty || 1}`).join(', ') || 'No items listed';
         const isConfirmed = item.status === 'confirmed';
+        const statusLabel = isConfirmed ? 'Confirmed' : 'Pending';
+        const actionLabel = item.order_type === 'customer_order'
+            ? (isConfirmed ? 'Order Confirmed' : 'Confirm Order')
+            : (isConfirmed ? 'Payment Confirmed' : 'Confirm Payment');
 
         return `
             <div class="admin-notification-item ${isConfirmed ? 'confirmed' : 'pending'}">
@@ -907,15 +1097,15 @@ function renderAdminNotifications() {
                         <strong>Table ${item.table_number}</strong>
                         <span>${new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
-                    <span class="admin-notification-status ${isConfirmed ? 'confirmed' : 'pending'}">${isConfirmed ? 'Confirmed' : 'Pending'}</span>
+                    <span class="admin-notification-status ${isConfirmed ? 'confirmed' : 'pending'}">${statusLabel}</span>
                 </div>
                 <p>${orderSummary}</p>
                 <div class="admin-notification-meta">
                     <span>₱${Number(item.total || 0).toFixed(2)}</span>
-                    <span>${(item.method || 'cash').toUpperCase()}</span>
+                    <span>${item.order_type === 'customer_order' ? 'CASH DUE' : (item.method || 'cash').toUpperCase()}</span>
                 </div>
                 <button class="btn btn-primary admin-confirm-btn" data-id="${item.id}" ${isConfirmed ? 'disabled' : ''}>
-                    ${isConfirmed ? 'Payment Confirmed' : 'Confirm Payment'}
+                    ${actionLabel}
                 </button>
             </div>
         `;
@@ -925,6 +1115,61 @@ function renderAdminNotifications() {
         btn.addEventListener('click', () => confirmAdminNotification(btn.dataset.id));
     });
 }
+
+async function syncCustomerOrdersFromServer() {
+    if (customerOrderSyncInProgress) return;
+    customerOrderSyncInProgress = true;
+
+    try {
+        const response = await fetch(`${API_URL}?action=get_customer_orders&ts=${Date.now()}`, { cache: 'no-store' });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'success' || !Array.isArray(result.orders)) {
+            throw new Error(result.message || `HTTP ${response.status}`);
+        }
+
+        const notifications = getAdminNotifications();
+        result.orders.slice(0, 20).reverse().forEach(order => {
+            const notification = {
+                ...order,
+                id: order.order_code,
+                method: 'cash',
+                order_type: 'customer_order'
+            };
+            const existingIndex = notifications.findIndex(item => item.id === notification.id);
+            if (existingIndex >= 0) {
+                notifications[existingIndex] = { ...notifications[existingIndex], ...notification };
+            } else {
+                notifications.unshift(notification);
+            }
+        });
+
+        setAdminNotifications(notifications.slice(0, 20));
+        renderAdminNotifications();
+        customerOrderSyncErrorLogged = false;
+
+        if (isGuestOrder && activeCustomerOrderId) {
+            const activeOrder = notifications.find(item => item.id === activeCustomerOrderId);
+            if (activeOrder) {
+                renderCustomerOrderConfirmation(activeOrder, true);
+            }
+        }
+    } catch (error) {
+        if (!customerOrderSyncErrorLogged) {
+            console.error('Customer orders could not be refreshed:', error);
+            customerOrderSyncErrorLogged = true;
+        }
+    } finally {
+        customerOrderSyncInProgress = false;
+    }
+}
+
+setInterval(() => {
+    const adminIsOpen = !posSection.classList.contains('hidden') || !document.getElementById('admin-section').classList.contains('hidden');
+    const customerHasActiveOrder = isGuestOrder && Boolean(activeCustomerOrderId);
+    if (adminIsOpen || customerHasActiveOrder) {
+        syncCustomerOrdersFromServer();
+    }
+}, 5000);
 
 document.getElementById('nav-alerts-btn')?.addEventListener('click', () => {
     const panel = document.getElementById('nav-alerts-panel');
@@ -1011,188 +1256,5 @@ function updateAdminDashboard() {
             tbody.appendChild(tr);
         });
     }
-
-    // Load AI Insights & Peak Hours Analytics
-    loadAIInsights();
-}
-
-// --- AI ANALYTICS & SMART PRICING LOGIC ---
-let currentAIInsightsData = null;
-
-async function loadAIInsights() {
-    const summaryText = document.getElementById('ai-insight-summary-text');
-    const bestSellersList = document.getElementById('ai-best-sellers-list');
-    const peakHoursContainer = document.getElementById('ai-peak-hours-container');
-
-    try {
-        const res = await fetch(`${API_URL}?action=get_ai_insights`);
-        const data = await res.json();
-        if (data.status === 'success') {
-            currentAIInsightsData = data;
-
-            // 1. AI Summary Banner
-            if (summaryText && data.ai_recommendation) {
-                summaryText.innerText = data.ai_recommendation.insight_summary;
-            }
-
-            // 2. Best Sellers
-            if (bestSellersList) {
-                bestSellersList.innerHTML = '';
-                if (data.best_sellers && data.best_sellers.length > 0) {
-                    data.best_sellers.forEach((item, index) => {
-                        const rankClass = index === 0 ? 'top-1' : index === 1 ? 'top-2' : index === 2 ? 'top-3' : '';
-                        const div = document.createElement('div');
-                        div.className = 'best-seller-item';
-                        div.innerHTML = `
-                            <div style="display: flex; align-items: center; gap: 10px;">
-                                <div class="rank-badge ${rankClass}">#${index + 1}</div>
-                                <div>
-                                    <div style="font-weight: 600;">${item.name}</div>
-                                    <div style="font-size: 0.75rem; color: var(--text-muted);">${item.count} units sold (${item.share}% share)</div>
-                                </div>
-                            </div>
-                            <div style="font-weight: 700; color: #10b981;">₱${parseFloat(item.revenue).toFixed(2)}</div>
-                        `;
-                        bestSellersList.appendChild(div);
-                    });
-                } else {
-                    bestSellersList.innerHTML = '<p style="color: var(--text-muted); font-size: 0.85rem;">No best sellers recorded yet.</p>';
-                }
-            }
-
-            // 3. Peak Hours
-            if (peakHoursContainer) {
-                peakHoursContainer.innerHTML = '';
-                if (data.peak_hours) {
-                    const maxOrders = Math.max(...data.peak_hours.map(h => h.orders), 1);
-                    data.peak_hours.forEach(h => {
-                        const widthPercent = (h.orders / maxOrders) * 100;
-                        const row = document.createElement('div');
-                        row.className = 'peak-hour-row';
-                        row.innerHTML = `
-                            <span class="peak-hour-label">${h.label}</span>
-                            <div class="peak-hour-bar-bg">
-                                <div class="peak-hour-bar-fill" style="width: ${h.orders > 0 ? Math.max(widthPercent, 10) : 0}%;"></div>
-                            </div>
-                            <span style="font-size: 0.8rem; color: ${h.orders > 0 ? '#f59e0b' : 'var(--text-muted)'}; font-weight: ${h.orders > 0 ? '600' : '400'}; min-width: 75px; text-align: right;">
-                                ${h.orders > 0 ? `${h.orders} orders` : '0'}
-                            </span>
-                        `;
-                        peakHoursContainer.appendChild(row);
-                    });
-                }
-            }
-        }
-    } catch (err) {
-        console.error("Error loading AI insights:", err);
-        if (summaryText) summaryText.innerText = "AI insights ready. Complete sales transactions to populate real-time best seller analytics.";
-    }
-}
-
-// Preset button handlers
-document.querySelectorAll('.btn-preset').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-        document.querySelectorAll('.btn-preset').forEach(b => {
-            b.classList.remove('active');
-            b.style.borderColor = 'var(--border-color)';
-            b.style.background = 'rgba(255,255,255,0.05)';
-            b.style.color = 'var(--text-color)';
-        });
-        const target = e.currentTarget;
-        target.classList.add('active');
-        target.style.borderColor = '#f59e0b';
-        target.style.background = 'rgba(245, 158, 11, 0.2)';
-        target.style.color = '#f59e0b';
-
-        const percent = target.getAttribute('data-percent');
-        const input = document.getElementById('custom-percentage-input');
-        if (input) input.value = percent;
-    });
-});
-
-// Apply Percentage Handler
-document.getElementById('apply-percentage-btn')?.addEventListener('click', async () => {
-    const input = document.getElementById('custom-percentage-input');
-    const percentVal = parseFloat(input ? input.value : 0) || 0;
-    const statusMsg = document.getElementById('percentage-applied-status');
-
-    try {
-        const res = await fetch(`${API_URL}?action=apply_percentage_markup`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ percentage: percentVal })
-        });
-        const data = await res.json();
-
-        if (data.status === 'success') {
-            await renderMenu(); // Refresh live menu grid in POS
-            showToast(data.message, 'success');
-
-            if (statusMsg) {
-                statusMsg.style.display = 'block';
-                statusMsg.style.background = 'rgba(16, 185, 129, 0.15)';
-                statusMsg.style.border = '1px solid rgba(16, 185, 129, 0.3)';
-                statusMsg.style.color = '#10b981';
-                statusMsg.innerHTML = `<i class="ph ph-check-circle"></i> ${data.message}`;
-            }
-        } else {
-            showToast('Failed to update percentage pricing', 'error');
-        }
-    } catch (err) {
-        console.error('Error applying percentage markup:', err);
-        showToast('Server error applying percentage pricing', 'error');
-    }
-});
-
-// Refresh AI Analysis Button
-document.getElementById('refresh-ai-btn')?.addEventListener('click', () => {
-    loadAIInsights();
-    showToast('AI Sales Analytics Refreshed!', 'info');
-});
-
-// Ask AI Assistant Handler
-document.getElementById('ai-query-send-btn')?.addEventListener('click', handleAIQuery);
-document.getElementById('ai-query-input')?.addEventListener('keypress', (e) => {
-    if (e.key === 'Enter') handleAIQuery();
-});
-
-function handleAIQuery() {
-    const input = document.getElementById('ai-query-input');
-    const responseBox = document.getElementById('ai-assistant-response');
-    if (!input || !responseBox) return;
-
-    const query = input.value.trim().toLowerCase();
-    if (!query) return;
-
-    responseBox.style.display = 'block';
-    responseBox.innerHTML = '<i class="ph ph-spinner spinner"></i> Thinking...';
-
-    setTimeout(() => {
-        let answer = "";
-        const data = currentAIInsightsData;
-        const topSeller = data && data.ai_recommendation ? data.ai_recommendation.top_seller : 'Chicken';
-        const peakWindow = data && data.ai_recommendation ? data.ai_recommendation.peak_time_window : '6:00 PM - 8:00 PM';
-        const totalRevenue = data ? data.total_revenue : 0;
-        const totalOrders = data ? data.total_orders : 0;
-
-        if (query.includes('best seller') || query.includes('top') || query.includes('item') || query.includes('popular')) {
-            answer = `🏆 <strong>Best Seller Insight:</strong> Your top performing item is <strong>${topSeller}</strong>! It generates the highest transaction revenue and volume.`;
-        } else if (query.includes('peak') || query.includes('hour') || query.includes('time') || query.includes('busy')) {
-            answer = `⏰ <strong>Peak Hours Insight:</strong> Highest customer traffic occurs during <strong>${peakWindow}</strong>. Consider applying a +10% peak surge pricing during these hours.`;
-        } else if (query.includes('price') || query.includes('surge') || query.includes('percent') || query.includes('boost') || query.includes('change')) {
-            answer = `💡 <strong>Dynamic Pricing Recommendation:</strong> Applying a <strong>+10% percentage markup</strong> during peak hours will boost revenue without impacting customer order volume. Click <em>"Apply AI Percentage to Menu"</em> above to activate!`;
-        } else if (query.includes('revenue') || query.includes('sales') || query.includes('total') || query.includes('income')) {
-            answer = `📊 <strong>Revenue Analytics:</strong> Total recorded system sales stand at <strong>₱${parseFloat(totalRevenue).toFixed(2)}</strong> across ${totalOrders} orders.`;
-        } else {
-            answer = `🤖 <strong>AI Assistant:</strong> Based on current POS analytics, <strong>${topSeller}</strong> is your top item and peak volume is around <strong>${peakWindow}</strong>. We recommend a <strong>+10% percentage surge</strong> for maximum margin!`;
-        }
-
-        responseBox.innerHTML = `
-            <div style="display: flex; align-items: flex-start; gap: 8px;">
-                <i class="ph ph-robot" style="font-size: 1.2rem; color: #f59e0b; margin-top: 2px;"></i>
-                <div>${answer}</div>
-            </div>
-        `;
-    }, 400);
 }
 

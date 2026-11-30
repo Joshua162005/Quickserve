@@ -54,6 +54,12 @@ body.light-mode .hero-section {
     background: linear-gradient(135deg, rgba(245, 158, 11, 0.15), rgba(255,255,255,0.6));
 }
 
+body.light-mode .customer-cover .hero-title {
+    background: linear-gradient(to right, #0f172a, var(--primary-color));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+
 body.light-mode .receipt-card {
     box-shadow: 0 10px 40px rgba(0,0,0,0.15);
 }
@@ -491,6 +497,7 @@ header {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    flex-wrap: wrap;
     padding: 15px 25px;
     position: sticky;
     top: 0;
@@ -509,6 +516,7 @@ header {
 .user-info {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 15px;
 }
 
@@ -544,6 +552,34 @@ header {
     margin-bottom: 24px;
 }
 
+.customer-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.customer-header-actions .btn-icon {
+    width: 44px;
+    height: 44px;
+    flex-shrink: 0;
+}
+
+.customer-cover {
+    min-height: 70vh;
+}
+
+.customer-cover .hero-content {
+    width: 100%;
+}
+
+.customer-cover .hero-title {
+    font-size: clamp(2rem, 7vw, 4rem);
+}
+
+.customer-cover .hero-subtitle {
+    font-size: clamp(1rem, 2.5vw, 1.25rem);
+}
+
 .customer-order-heading {
     display: flex;
     justify-content: space-between;
@@ -560,6 +596,61 @@ header {
 .customer-order-heading p {
     margin: 0;
     color: var(--text-muted);
+}
+
+.customer-order-confirmation {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 20px;
+    padding: 20px 24px;
+    border-color: rgba(16, 185, 129, 0.35);
+}
+
+.customer-order-confirmation > .ph-check-circle {
+    flex-shrink: 0;
+    font-size: 2rem;
+}
+
+.customer-order-confirmation-content {
+    flex: 1;
+    min-width: 0;
+}
+
+.customer-order-confirmation-content h2 {
+    margin: 0 0 4px;
+    font-size: 1.15rem;
+}
+
+.customer-order-confirmation-content p {
+    margin: 0;
+    color: var(--text-muted);
+}
+
+.customer-order-confirmation-content p + p {
+    margin-top: 4px;
+}
+
+.customer-order-ready-time {
+    color: var(--primary-color) !important;
+    font-weight: 600;
+}
+
+.customer-order-total {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.customer-order-total span {
+    color: var(--text-muted);
+    font-size: 0.85rem;
+}
+
+.customer-order-total strong {
+    color: var(--primary-color);
+    font-size: 1.4rem;
+    white-space: nowrap;
 }
 
 .customer-table-field {
@@ -1775,106 +1866,6 @@ body.light-mode .theme-btn.active {
     background: rgba(245,158,11,0.1);
 }
 
-/* ============================================
-   AI ANALYTICS & DYNAMIC PRICING STYLING
-   ============================================ */
-
-.admin-ai-section {
-    background: var(--bg-glass);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
-    border: 1px solid var(--border-glass);
-    box-shadow: var(--shadow-glass);
-    transition: all 0.3s ease;
-}
-
-.best-seller-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 14px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
-    border-radius: 10px;
-    transition: transform 0.2s, background 0.2s;
-}
-
-.best-seller-item:hover {
-    background: rgba(255, 255, 255, 0.06);
-    transform: translateX(4px);
-}
-
-.rank-badge {
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background: rgba(245, 158, 11, 0.2);
-    color: #f59e0b;
-    font-weight: 700;
-    font-size: 0.8rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.rank-badge.top-1 {
-    background: linear-gradient(135deg, #f59e0b, #ef4444);
-    color: #fff;
-    box-shadow: 0 0 10px rgba(245, 158, 11, 0.4);
-}
-
-.rank-badge.top-2 {
-    background: linear-gradient(135deg, #94a3b8, #64748b);
-    color: #fff;
-}
-
-.rank-badge.top-3 {
-    background: linear-gradient(135deg, #b45309, #78350f);
-    color: #fff;
-}
-
-.peak-hour-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    font-size: 0.85rem;
-}
-
-.peak-hour-label {
-    width: 55px;
-    color: var(--text-muted);
-    font-weight: 500;
-}
-
-.peak-hour-bar-bg {
-    flex: 1;
-    height: 8px;
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 4px;
-    overflow: hidden;
-}
-
-.peak-hour-bar-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #f59e0b, #ec4899);
-    border-radius: 4px;
-    transition: width 0.5s ease;
-}
-
-.btn-preset {
-    transition: all 0.2s ease !important;
-}
-
-.btn-preset:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(0,0,0,0.2);
-}
-
-.btn-preset.active {
-    box-shadow: 0 0 12px rgba(245, 158, 11, 0.3) !important;
-}
-
 /* Responsive layouts for phones, tablets, and compact laptop windows */
 html {
     min-width: 320px;
@@ -1903,6 +1894,10 @@ body,
     .menu-grid {
         grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
     }
+
+    .user-info {
+        gap: 8px;
+    }
 }
 
 @media (max-width: 900px) {
@@ -1919,7 +1914,8 @@ body,
         min-height: 260px;
     }
 
-    #pos-section > header {
+    #pos-section > header,
+    #admin-section > header {
         align-items: flex-start;
         flex-direction: column;
         gap: 12px;
@@ -1930,6 +1926,17 @@ body,
         justify-content: flex-start;
         flex-wrap: wrap;
         gap: 8px;
+    }
+
+    .user-info .btn-icon,
+    #nav-alerts-btn,
+    .user-info #nav-customer-btn {
+        min-height: 44px;
+    }
+
+    .customer-header {
+        flex-wrap: wrap;
+        gap: 10px;
     }
 
     .nav-alerts-panel {
@@ -2009,6 +2016,26 @@ body,
         font-size: 1.5rem;
     }
 
+    .customer-cover {
+        min-height: 60vh;
+        margin-bottom: 16px;
+    }
+
+    .customer-order-confirmation {
+        align-items: flex-start;
+        flex-wrap: wrap;
+        padding: 16px;
+    }
+
+    .customer-order-confirmation-content {
+        flex-basis: calc(100% - 52px);
+    }
+
+    .customer-order-total,
+    #customer-new-order-btn {
+        width: 100%;
+    }
+
     .customer-table-field {
         min-width: 0;
     }
@@ -2016,22 +2043,6 @@ body,
     .admin-notifications-header,
     .admin-notification-header {
         align-items: flex-start;
-    }
-
-    .admin-ai-section {
-        padding: 16px !important;
-    }
-
-    .admin-ai-section > div {
-        min-width: 0;
-    }
-
-    .ai-query-row {
-        flex-direction: column;
-    }
-
-    .ai-query-row .btn {
-        width: 100%;
     }
 
     .modal-overlay {
@@ -2084,8 +2095,7 @@ body,
     .menu-item:hover,
     .menu-item:hover .item-image,
     .btn-primary:hover:not(:disabled),
-    .metric-card:hover,
-    .btn-preset:hover {
+    .metric-card:hover {
         transform: none;
     }
 }

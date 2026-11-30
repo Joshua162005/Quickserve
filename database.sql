@@ -29,6 +29,18 @@ CREATE TABLE IF NOT EXISTS transactions (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS customer_orders (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    order_code VARCHAR(100) UNIQUE NOT NULL,
+    table_number VARCHAR(20) NOT NULL,
+    total DECIMAL(10, 2) NOT NULL,
+    items JSON NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL,
+    confirmed_at DATETIME NULL,
+    estimated_ready_at DATETIME NULL
+);
+
 -- Insert default admin user if not exists
 INSERT INTO users (username, password) 
 SELECT 'Admin', '123' 

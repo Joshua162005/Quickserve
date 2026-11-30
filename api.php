@@ -1,5 +1,25 @@
 <?php
 include_once 'db.php';
+
+function customerOrderTimestamp($value) {
+    if (!$value) {
+        return null;
+    }
+
+    $timestamp = strtotime($value . ' UTC');
+    return $timestamp === false ? null : gmdate('c', $timestamp);
+}
+
+function customerOrderResponse($order) {
+    $order['items'] = is_string($order['items']) ? json_decode($order['items'], true) : $order['items'];
+    $order['total'] = (float)$order['total'];
+    $order['created_at'] = customerOrderTimestamp($order['created_at']);
+    $order['confirmed_at'] = customerOrderTimestamp($order['confirmed_at']);
+    $order['estimated_ready_at'] = customerOrderTimestamp($order['estimated_ready_at']);
+
+    return $order;
+}
+
 // Ensure an admin account exists in the users table
 try {
     $adminCheck = $conn->prepare("SELECT id FROM users WHERE username = ?");
@@ -42,17 +62,115 @@ if ($validUser) {
         break;
 
     case 'get_products':
-        // Static fallback product list when database is unavailable
-        $products = [
-            ["id" => 1, "name" => "Rice", "price" => 12, "icon" => "bowl-food", "image" => "./images/Rice.svg"],
-            ["id" => 2, "name" => "Chicken", "price" => 50, "icon" => "bone", "image" => "./images/Chicken.svg"],
-            ["id" => 3, "name" => "Ngohiong", "price" => 12, "icon" => "hamburger", "image" => "./images/Ngohiong.svg"],
-            ["id" => 4, "name" => "Siomai", "price" => 30, "icon" => "cooking-pot", "image" => "./images/Siomai.svg"],
-            ["id" => 5, "name" => "Lumpia", "price" => 8, "icon" => "carrot", "image" => "./images/Lumpia.svg"],
-            ["id" => 6, "name" => "Bola-Bola", "price" => 10, "icon" => "meat", "image" => "./images/Bola-Bola.svg"],
-            ["id" => 7, "name" => "SoftDrinks", "price" => 15, "icon" => "brandy", "image" => "./images/SoftDrinks.svg"]
-        ];
-        echo json_encode($products);
+        $stmt = $conn->query("SELECT id, name, price, icon FROM products ORDER BY id");
+        echo json_encode($stmt->fetchAll(PDO::FETCH_ASSOC));
+        break;
+
+    case 'create_customer_order':
+        $data = json_decode(file_get_contents("php://input"), true);
+        $tableNumber = isset($data['table_number']) ? trim((string)$data['table_number']) : '';
+        $items = isset($data['items']) ? $data['items'] : null;
+
+        if (!preg_match('/^[0-9]+$/', $tableNumber) || (int)$tableNumber < 1 || !is_array($items) || count($items) < 1 || count($items) > 50) {
+            http_response_code(400);
+            echo json_encode(["status" => "error", "message" => "A valid table number and order items are required."]);
+            break;
+        }
+
+        $productQuery = $conn->prepare("SELECT id, name, price FROM products WHERE id = ?");
+        $normalizedItems = [];
+        $total = 0;
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                http_response_code(400);
+                echo json_encode(["status" => "error", "message" => "The order contains an invalid item."]);
+                break 2;
+            }
+
+            $productId = isset($item['id']) ? filter_var($item['id'], FILTER_VALIDATE_INT) : false;
+            $quantity = isset($item['qty']) ? filter_var($item['qty'], FILTER_VALIDATE_INT) : false;
+            if ($productId === false || $productId < 1 || $quantity === false || $quantity < 1 || $quantity > 50) {
+                http_response_code(400);
+                echo json_encode(["status" => "error", "message" => "The order contains an invalid item or quantity."]);
+                break 2;
+            }
+
+            $productQuery->execute([$productId]);
+            $product = $productQuery->fetch(PDO::FETCH_ASSOC);
+            if (!$product) {
+                http_response_code(400);
+                echo json_encode(["status" => "error", "message" => "An item in the order is no longer available."]);
+                break 2;
+            }
+
+            $price = (float)$product['price'];
+            $total += $price * $quantity;
+            $normalizedItems[] = [
+                'id' => (int)$product['id'],
+                'name' => $product['name'],
+                'qty' => $quantity,
+                'price' => $price
+            ];
+        }
+
+        if (count($normalizedItems) !== count($items)) {
+            break;
+        }
+
+        $orderCode = 'QS-ORD-' . gmdate('YmdHis') . '-' . strtoupper(bin2hex(random_bytes(16)));
+        $createdAt = gmdate('Y-m-d H:i:s');
+        $stmt = $conn->prepare("INSERT INTO customer_orders (order_code, table_number, total, items, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)");
+        $stmt->execute([$orderCode, $tableNumber, $total, json_encode($normalizedItems), $createdAt]);
+
+        echo json_encode([
+            "status" => "success",
+            "order" => customerOrderResponse([
+                'order_code' => $orderCode,
+                'table_number' => $tableNumber,
+                'total' => $total,
+                'items' => $normalizedItems,
+                'status' => 'pending',
+                'created_at' => $createdAt,
+                'confirmed_at' => null,
+                'estimated_ready_at' => null
+            ])
+        ]);
+        break;
+
+    case 'get_customer_orders':
+        $stmt = $conn->query("SELECT order_code, table_number, total, items, status, created_at, confirmed_at, estimated_ready_at FROM customer_orders ORDER BY id DESC LIMIT 100");
+        $orders = array_map('customerOrderResponse', $stmt->fetchAll(PDO::FETCH_ASSOC));
+        echo json_encode(["status" => "success", "orders" => $orders]);
+        break;
+
+    case 'confirm_customer_order':
+        $data = json_decode(file_get_contents("php://input"), true);
+        $orderCode = isset($data['order_code']) ? trim((string)$data['order_code']) : '';
+        if ($orderCode === '') {
+            http_response_code(400);
+            echo json_encode(["status" => "error", "message" => "An order reference is required."]);
+            break;
+        }
+
+        $stmt = $conn->prepare("SELECT order_code, table_number, total, items, status, created_at, confirmed_at, estimated_ready_at FROM customer_orders WHERE order_code = ?");
+        $stmt->execute([$orderCode]);
+        $order = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$order) {
+            http_response_code(404);
+            echo json_encode(["status" => "error", "message" => "Customer order not found."]);
+            break;
+        }
+
+        if ($order['status'] === 'pending') {
+            $confirmedAt = gmdate('Y-m-d H:i:s');
+            $estimatedReadyAt = gmdate('Y-m-d H:i:s', time() + 300);
+            $update = $conn->prepare("UPDATE customer_orders SET status = 'confirmed', confirmed_at = ?, estimated_ready_at = ? WHERE order_code = ? AND status = 'pending'");
+            $update->execute([$confirmedAt, $estimatedReadyAt, $orderCode]);
+            $stmt->execute([$orderCode]);
+            $order = $stmt->fetch(PDO::FETCH_ASSOC);
+        }
+
+        echo json_encode(["status" => "success", "order" => customerOrderResponse($order)]);
         break;
 
     case 'sync_transactions':
