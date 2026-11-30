@@ -193,10 +193,36 @@ if ($validUser) {
     case 'get_transactions':
         $stmt = $conn->query("SELECT * FROM transactions ORDER BY created_at DESC");
         $transactions = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $transactionCodes = [];
         // Decode items JSON
         foreach ($transactions as &$t) {
             $t['items'] = json_decode($t['items']);
+            if (!empty($t['transaction_code'])) {
+                $transactionCodes[(string)$t['transaction_code']] = true;
+            }
         }
+        unset($t);
+
+        $stmt = $conn->query("SELECT order_code, table_number, total, items, status, created_at, confirmed_at FROM customer_orders WHERE status = 'confirmed'");
+        foreach ($stmt->fetchAll(PDO::FETCH_ASSOC) as $order) {
+            if (isset($transactionCodes[(string)$order['order_code']])) {
+                continue;
+            }
+
+            $transactions[] = [
+                'id' => null,
+                'user_id' => null,
+                'table_number' => $order['table_number'],
+                'transaction_code' => $order['order_code'],
+                'total' => (float)$order['total'],
+                'method' => 'cash',
+                'items' => json_decode($order['items']),
+                'created_at' => $order['confirmed_at'] ?: $order['created_at'],
+                'sync_status' => 'online',
+                'order_type' => 'customer_order'
+            ];
+        }
+
         echo json_encode($transactions);
         break;
 

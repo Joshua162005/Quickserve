@@ -252,8 +252,6 @@ document.getElementById('customer-exit-btn').addEventListener('click', () => {
         showAuth();
     }
 });
-document.getElementById('nav-customer-btn').addEventListener('click', showCustomerOrdering);
-
 // --- POS & CART SYSTEM ---
 async function renderMenu() {
     try {
@@ -1128,6 +1126,7 @@ async function syncCustomerOrdersFromServer() {
         }
 
         const notifications = getAdminNotifications();
+        let confirmedOrderChanged = false;
         result.orders.slice(0, 20).reverse().forEach(order => {
             const notification = {
                 ...order,
@@ -1137,14 +1136,21 @@ async function syncCustomerOrdersFromServer() {
             };
             const existingIndex = notifications.findIndex(item => item.id === notification.id);
             if (existingIndex >= 0) {
+                if (notification.status === 'confirmed' && notifications[existingIndex].status !== 'confirmed') {
+                    confirmedOrderChanged = true;
+                }
                 notifications[existingIndex] = { ...notifications[existingIndex], ...notification };
             } else {
                 notifications.unshift(notification);
+                confirmedOrderChanged = confirmedOrderChanged || notification.status === 'confirmed';
             }
         });
 
         setAdminNotifications(notifications.slice(0, 20));
         renderAdminNotifications();
+        if (confirmedOrderChanged && !document.getElementById('admin-section').classList.contains('hidden')) {
+            updateAdminDashboard();
+        }
         customerOrderSyncErrorLogged = false;
 
         if (isGuestOrder && activeCustomerOrderId) {
@@ -1190,8 +1196,31 @@ document.getElementById('admin-back-btn')?.addEventListener('click', () => {
 });
 
 function updateAdminDashboard() {
-    const transactions = JSON.parse(localStorage.getItem('qs_transactions')) || [];
+    let transactions = JSON.parse(localStorage.getItem('qs_transactions')) || [];
+    fetch(`${API_URL}?action=get_transactions&ts=${Date.now()}`, { cache: 'no-store' })
+        .then(response => response.json().then(data => ({ response, data })))
+        .then(({ response, data }) => {
+            if (!response.ok || !Array.isArray(data)) {
+                throw new Error(`Unable to load dashboard transactions (HTTP ${response.status})`);
+            }
 
+            transactions = data.map(transaction => ({
+                ...transaction,
+                date: transaction.date || transaction.created_at,
+                total: Number(transaction.total) || 0,
+                items: Array.isArray(transaction.items) ? transaction.items : []
+            })).sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+            localStorage.setItem('qs_transactions', JSON.stringify(transactions));
+            renderAdminDashboard(transactions);
+        })
+        .catch(error => {
+            console.error('Dashboard transactions could not be refreshed:', error);
+        });
+
+    renderAdminDashboard(transactions);
+}
+
+function renderAdminDashboard(transactions) {
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const startOfWeek = new Date(startOfDay - now.getDay() * 86400000).getTime();

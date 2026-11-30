@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>QuickServe | Payment Terminal</title>
     <meta name="application-name" content="QuickServe">
     <meta name="mobile-web-app-capable" content="yes">
@@ -32,7 +32,8 @@
                     <i class="ph ph-crown logo-icon"></i>
                     <h1>QuickServe</h1>
                     <p>Terminal System</p>
-                    <button id="about-btn-auth" class="btn-icon" style="margin-top: 10px;" title="About">
+                    <button id="about-btn-auth" class="btn-icon" style="margin-top: 10px;" title="About"
+                        aria-label="About QuickServe">
                         <i class="ph ph-info"></i>
                     </button>
                 </div>
@@ -159,27 +160,26 @@
                 </div>
 
                 <div class="user-info">
-                    <button id="nav-customer-btn" class="btn btn-secondary" type="button">
-                        <i class="ph ph-fork-knife"></i> Customer Order
-                    </button>
-                    <button id="nav-home-btn" class="btn-icon" title="Home">
+                    <button id="nav-home-btn" class="btn-icon" title="Home" aria-label="Home">
                         <i class="ph ph-house"></i>
                     </button>
-                    <button id="nav-about-btn" class="btn-icon" title="About">
+                    <button id="nav-about-btn" class="btn-icon" title="About" aria-label="About QuickServe">
                         <i class="ph ph-info"></i>
                     </button>
-                    <button id="nav-alerts-btn" class="btn-icon" title="Customer Order Alerts">
+                    <button id="nav-alerts-btn" class="btn-icon" title="Customer Order Alerts"
+                        aria-label="Customer order alerts">
                         <i class="ph ph-bell"></i>
                         <span id="nav-alert-count" class="nav-alert-badge hidden">0</span>
                     </button>
-                    <button id="nav-admin-btn" class="btn-icon hidden" title="Admin Dashboard">
+                    <button id="nav-admin-btn" class="btn-icon hidden" title="Admin Dashboard"
+                        aria-label="Admin dashboard">
                         <i class="ph ph-chart-bar"></i>
                     </button>
-                    <button id="settings-btn-pos" class="btn-icon" title="Settings">
+                    <button id="settings-btn-pos" class="btn-icon" title="Settings" aria-label="Settings">
                         <i class="ph ph-gear"></i>
                     </button>
                     <span id="current-user">Welcome, User</span>
-                    <button id="logout-btn" class="btn-icon" title="Logout">
+                    <button id="logout-btn" class="btn-icon" title="Logout" aria-label="Log out">
                         <i class="ph ph-sign-out"></i>
                     </button>
                 </div>
