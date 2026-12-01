@@ -174,7 +174,7 @@ body {
     border-radius: 16px;
     box-shadow: var(--shadow-glass);
     padding: 14px;
-    z-index: 40;
+    z-index: 110;
 }
 
 .nav-alerts-header {
@@ -1934,13 +1934,36 @@ body,
     }
 
     .customer-header {
-        flex-wrap: wrap;
-        gap: 10px;
+        flex-wrap: nowrap;
+        gap: 8px;
+    }
+
+    .customer-header .brand {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 6px;
+    }
+
+    .customer-header .brand h2 {
+        min-width: 0;
+        font-size: clamp(0.8rem, 4vw, 1.2rem);
+        white-space: nowrap;
+    }
+
+    .customer-header-actions {
+        flex: 0 0 auto;
+        gap: 4px;
+    }
+
+    .customer-header-actions .btn {
+        padding: 8px 10px;
+        white-space: nowrap;
     }
 
     .nav-alerts-panel {
-        top: 150px;
+        top: calc(env(safe-area-inset-top) + 76px);
         right: 16px;
+        max-height: calc(100dvh - env(safe-area-inset-top) - 86px);
     }
 }
 
@@ -2053,7 +2076,7 @@ body,
     }
 
     .nav-alerts-panel {
-        top: 145px;
+        top: calc(env(safe-area-inset-top) + 76px);
         right: 10px;
         width: min(360px, calc(100vw - 20px));
     }
@@ -2203,10 +2226,10 @@ header {
 
     .nav-alerts-panel {
         position: fixed;
-        top: max(10px, env(safe-area-inset-top));
+        top: calc(env(safe-area-inset-top) + 76px);
         right: max(10px, env(safe-area-inset-right));
         width: min(360px, calc(100vw - 20px));
-        max-height: calc(100dvh - 20px);
+        max-height: calc(100dvh - env(safe-area-inset-top) - 86px);
     }
 
     .menu-grid {
@@ -2276,6 +2299,11 @@ header {
 
     .customer-header-actions {
         margin-left: auto;
+    }
+
+    .customer-header .brand i {
+        flex: 0 0 auto;
+        font-size: 1.5rem;
     }
 
     .hero-content {
