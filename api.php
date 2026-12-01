@@ -1,7 +1,7 @@
 <?php
 include_once 'db.php';
 
-function customerOrderTimestamp($value) {
+function utcTimestamp($value) {
     if (!$value) {
         return null;
     }
@@ -13,9 +13,9 @@ function customerOrderTimestamp($value) {
 function customerOrderResponse($order) {
     $order['items'] = is_string($order['items']) ? json_decode($order['items'], true) : $order['items'];
     $order['total'] = (float)$order['total'];
-    $order['created_at'] = customerOrderTimestamp($order['created_at']);
-    $order['confirmed_at'] = customerOrderTimestamp($order['confirmed_at']);
-    $order['estimated_ready_at'] = customerOrderTimestamp($order['estimated_ready_at']);
+    $order['created_at'] = utcTimestamp($order['created_at']);
+    $order['confirmed_at'] = utcTimestamp($order['confirmed_at']);
+    $order['estimated_ready_at'] = utcTimestamp($order['estimated_ready_at']);
 
     return $order;
 }
@@ -197,6 +197,7 @@ if ($validUser) {
         // Decode items JSON
         foreach ($transactions as &$t) {
             $t['items'] = json_decode($t['items']);
+            $t['created_at'] = utcTimestamp($t['created_at'] ?? null);
             if (!empty($t['transaction_code'])) {
                 $transactionCodes[(string)$t['transaction_code']] = true;
             }
@@ -217,7 +218,7 @@ if ($validUser) {
                 'total' => (float)$order['total'],
                 'method' => 'cash',
                 'items' => json_decode($order['items']),
-                'created_at' => $order['confirmed_at'] ?: $order['created_at'],
+                'created_at' => utcTimestamp($order['confirmed_at'] ?: $order['created_at']),
                 'sync_status' => 'online',
                 'order_type' => 'customer_order'
             ];
