@@ -47,8 +47,9 @@ switch($action) {
 
         $apiKey = getenv('OPENAI_API_KEY');
         if (!$apiKey) {
+            error_log('QuickServe AI chat is unavailable because OPENAI_API_KEY is not present in the PHP process environment.');
             http_response_code(503);
-            echo json_encode(["status" => "error", "message" => "The AI chat is not connected yet. Please ask the administrator to configure it."]);
+            echo json_encode(["status" => "error", "message" => "Render is not passing OPENAI_API_KEY to this service yet. Confirm the exact variable name is set under this web service's Environment settings, then save and deploy the change."]);
             break;
         }
 
