@@ -177,8 +177,11 @@ switch($action) {
                 $failureMessage = 'The OpenAI project or API key does not have permission to use the configured model. Check the project and model access.';
             } elseif ($apiStatus === 404 || $apiErrorCode === 'model_not_found') {
                 $failureMessage = 'OpenAI could not find or access the configured model. Check the OPENAI_MODEL setting and the model access for this project.';
-            } elseif ($apiStatus === 429 && in_array($apiErrorCode, ['insufficient_quota', 'billing_hard_limit_reached'], true)) {
-                $failureMessage = 'The OpenAI project has no available API quota. Check its billing and usage limits.';
+            } elseif ($apiStatus === 429 && (
+                in_array($apiErrorCode, ['insufficient_quota', 'billing_hard_limit_reached', 'credit_balance_exhausted'], true) ||
+                in_array($apiErrorType, ['insufficient_quota', 'billing_error'], true)
+            )) {
+                $failureMessage = 'The OpenAI API project has no available quota. Check API billing, credit balance, and project usage limits.';
             } elseif ($apiStatus === 429) {
                 $failureMessage = 'The OpenAI project is being rate limited. Wait a little and try again.';
             } elseif ($apiStatus === 0) {
