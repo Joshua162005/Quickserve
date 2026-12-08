@@ -60,6 +60,175 @@ const loginForm = document.getElementById('login-form');
 const adminLoginPanel = document.getElementById('admin-login-panel');
 const adminPortalBtn = document.getElementById('admin-portal-btn');
 const registerForm = document.getElementById('register-form');
+const chatWidget = document.getElementById('chat-widget');
+const chatPanel = document.getElementById('chat-panel');
+const chatLauncher = document.getElementById('chat-launcher');
+const chatMessagesView = document.getElementById('chat-messages');
+const chatForm = document.getElementById('chat-form');
+const chatInput = document.getElementById('chat-input');
+const chatSendButton = document.getElementById('chat-send-btn');
+const chatSuggestions = document.getElementById('chat-suggestions');
+let chatPortal = null;
+let chatHistory = [];
+let chatIsBusy = false;
+let chatTurnId = 0;
+let chatRequestController = null;
+
+function appendChatMessage(role, content, extraClass = '') {
+    if (!chatMessagesView) return null;
+    const message = document.createElement('div');
+    message.className = `chat-message chat-message-${role}${extraClass ? ` ${extraClass}` : ''}`;
+    message.textContent = content;
+    chatMessagesView.appendChild(message);
+    chatMessagesView.scrollTop = chatMessagesView.scrollHeight;
+    return message;
+}
+
+function resetChatConversation(portal = chatPortal) {
+    chatTurnId += 1;
+    chatRequestController?.abort();
+    chatRequestController = null;
+    setChatBusy(false);
+    chatHistory = [];
+    if (chatMessagesView) {
+        chatMessagesView.innerHTML = '';
+    }
+    if (chatSuggestions) {
+        chatSuggestions.classList.remove('hidden');
+    }
+    if (portal) {
+        appendChatMessage('assistant', 'Hi! I’m your friendly QuickServe assistant. Ask me about the menu, business, or anything else in English.');
+    }
+}
+
+function setChatPortal(portal) {
+    if (portal === chatPortal) return;
+    chatPortal = portal;
+    resetChatConversation(portal);
+    if (!portal && chatPanel) {
+        chatPanel.classList.add('hidden');
+        chatLauncher?.setAttribute('aria-expanded', 'false');
+    }
+}
+
+function updateChatAvailability() {
+    if (!chatWidget) return;
+    const customerIsOpen = isGuestOrder && !document.getElementById('customer-section')?.classList.contains('hidden');
+    const adminIsOpen = Boolean(currentUser) && (
+        !posSection?.classList.contains('hidden') ||
+        !document.getElementById('admin-section')?.classList.contains('hidden')
+    );
+    const isAvailable = customerIsOpen || adminIsOpen;
+    chatWidget.classList.toggle('hidden', !isAvailable);
+    if (!isAvailable && chatPanel) {
+        chatPanel.classList.add('hidden');
+        chatLauncher?.setAttribute('aria-expanded', 'false');
+    }
+}
+
+function setChatBusy(isBusy) {
+    chatIsBusy = isBusy;
+    if (chatSendButton) {
+        chatSendButton.disabled = isBusy;
+        chatSendButton.setAttribute('aria-label', isBusy ? 'Sending message' : 'Send message');
+    }
+}
+
+async function sendChatMessage(rawMessage) {
+    const message = rawMessage.trim();
+    if (!message || chatIsBusy || !chatPortal) return;
+
+    appendChatMessage('user', message);
+    chatHistory.push({ role: 'user', content: message });
+    if (chatSuggestions) {
+        chatSuggestions.classList.add('hidden');
+    }
+    if (chatInput) {
+        chatInput.value = '';
+        chatInput.style.height = 'auto';
+    }
+    setChatBusy(true);
+    const requestTurnId = chatTurnId;
+    chatRequestController = new AbortController();
+    const typingIndicator = appendChatMessage('assistant', 'Thinking…', 'chat-message-typing');
+    let failureMessage = 'I couldn’t reach the chat service. Please try again in a moment.';
+
+    try {
+        const response = await fetch(`${API_URL}?action=chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ messages: chatHistory.slice(-12), portal: chatPortal }),
+            signal: chatRequestController.signal
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || data.status !== 'success' || typeof data.reply !== 'string') {
+            failureMessage = data?.message || 'I couldn’t send that just now. Please try again.';
+            throw new Error(failureMessage);
+        }
+        if (requestTurnId !== chatTurnId) return;
+        typingIndicator?.remove();
+        chatHistory.push({ role: 'assistant', content: data.reply });
+        appendChatMessage('assistant', data.reply);
+    } catch (error) {
+        if (requestTurnId !== chatTurnId) return;
+        typingIndicator?.remove();
+        chatHistory.pop();
+        appendChatMessage('assistant', failureMessage, 'chat-message-error');
+    } finally {
+        if (requestTurnId === chatTurnId) {
+            chatRequestController = null;
+            setChatBusy(false);
+            if (chatPanel && !chatPanel.classList.contains('hidden')) {
+                chatInput?.focus();
+            }
+        }
+    }
+}
+
+chatLauncher?.addEventListener('click', () => {
+    const isOpening = chatPanel?.classList.contains('hidden');
+    chatPanel?.classList.toggle('hidden', !isOpening);
+    chatLauncher.setAttribute('aria-expanded', String(Boolean(isOpening)));
+    if (isOpening) {
+        setTimeout(() => chatInput?.focus(), 50);
+    }
+});
+
+document.getElementById('chat-close-btn')?.addEventListener('click', () => {
+    chatPanel?.classList.add('hidden');
+    chatLauncher?.setAttribute('aria-expanded', 'false');
+    chatLauncher?.focus();
+});
+
+document.getElementById('chat-clear-btn')?.addEventListener('click', () => {
+    if (chatIsBusy) return;
+    resetChatConversation();
+    chatInput?.focus();
+});
+
+chatForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    sendChatMessage(chatInput?.value || '');
+});
+
+chatInput?.addEventListener('input', () => {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = `${Math.min(chatInput.scrollHeight, 120)}px`;
+});
+
+chatInput?.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        chatForm?.requestSubmit();
+    }
+});
+
+chatSuggestions?.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-message]');
+    if (button) {
+        sendChatMessage(button.dataset.message || '');
+    }
+});
 
 const menuGrid = document.getElementById('menu-grid');
 const customerMenuGrid = document.getElementById('customer-menu-grid');
@@ -169,6 +338,7 @@ function checkAuthStatus() {
 }
 
 function showAuth() {
+    setChatPortal(null);
     posSection.classList.add('hidden');
     document.getElementById('customer-section').classList.add('hidden');
     if (adminLoginPanel) {
@@ -182,10 +352,12 @@ function showAuth() {
     if (navBadge) {
         navBadge.classList.add('hidden');
     }
+    updateChatAvailability();
 }
 
 function showPOS() {
     isGuestOrder = false;
+    setChatPortal('admin');
     authSection.classList.add('hidden');
     document.getElementById('customer-section').classList.add('hidden');
     document.getElementById('admin-section').classList.add('hidden');
@@ -202,11 +374,13 @@ function showPOS() {
     }
 
     renderAdminNotifications();
+    updateChatAvailability();
 }
 
 function showCustomerOrdering() {
     guestReturnToPOS = Boolean(currentUser);
     isGuestOrder = true;
+    setChatPortal('customer');
     cart = [];
     activeCustomerOrderId = sessionStorage.getItem('qs_active_customer_order_id') || '';
     const activeOrder = getAdminNotifications().find(order => order.id === activeCustomerOrderId);
@@ -234,6 +408,7 @@ function showCustomerOrdering() {
     if (activeCustomerOrderId) {
         syncCustomerOrdersFromServer();
     }
+    updateChatAvailability();
 }
 
 document.getElementById('customer-order-btn').addEventListener('click', showCustomerOrdering);

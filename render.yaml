@@ -13,3 +13,5 @@ services:
         sync: false
       - key: DB_PASS
         sync: false
+      - key: OPENAI_API_KEY
+        sync: false

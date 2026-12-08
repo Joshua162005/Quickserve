@@ -37,6 +37,151 @@ try {
 $action = isset($_GET['action']) ? $_GET['action'] : '';
 
 switch($action) {
+    case 'chat':
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            http_response_code(405);
+            header('Allow: POST');
+            echo json_encode(["status" => "error", "message" => "Use POST to send a chat message."]);
+            break;
+        }
+
+        $apiKey = getenv('OPENAI_API_KEY');
+        if (!$apiKey) {
+            http_response_code(503);
+            echo json_encode(["status" => "error", "message" => "The AI chat is not connected yet. Please ask the administrator to configure it."]);
+            break;
+        }
+
+        $rawBody = file_get_contents("php://input");
+        if (!is_string($rawBody) || strlen($rawBody) > 65536) {
+            http_response_code(413);
+            echo json_encode(["status" => "error", "message" => "That conversation is too long. Please start a new chat."]);
+            break;
+        }
+
+        $data = json_decode($rawBody, true);
+        $messages = isset($data['messages']) && is_array($data['messages']) ? $data['messages'] : [];
+        $portal = isset($data['portal']) && $data['portal'] === 'admin' ? 'admin' : 'customer';
+
+        if (!$messages || count($messages) > 12) {
+            http_response_code(400);
+            echo json_encode(["status" => "error", "message" => "Please send a message to start the conversation."]);
+            break;
+        }
+
+        $conversation = [];
+        foreach ($messages as $message) {
+            if (!is_array($message)) {
+                http_response_code(400);
+                echo json_encode(["status" => "error", "message" => "The conversation contains an invalid message."]);
+                break 2;
+            }
+            $role = isset($message['role']) ? $message['role'] : '';
+            $content = isset($message['content']) && is_string($message['content']) ? trim($message['content']) : '';
+            $characterCount = preg_match_all('/./us', $content, $characters);
+            if (!in_array($role, ['user', 'assistant'], true) || $content === '' || $characterCount === false || $characterCount > 1000) {
+                http_response_code(400);
+                echo json_encode(["status" => "error", "message" => "Each message must be between 1 and 1,000 characters."]);
+                break 2;
+            }
+            $conversation[] = ["role" => $role, "content" => $content];
+        }
+
+        if (end($conversation)['role'] !== 'user') {
+            http_response_code(400);
+            echo json_encode(["status" => "error", "message" => "Please send a new message to continue."]);
+            break;
+        }
+
+        // A lightweight per-session limit helps prevent accidental rapid repeats.
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            session_start();
+        }
+        $now = time();
+        $recentRequests = isset($_SESSION['qs_chat_requests']) && is_array($_SESSION['qs_chat_requests'])
+            ? array_values(array_filter($_SESSION['qs_chat_requests'], function($timestamp) use ($now) { return $timestamp > $now - 60; }))
+            : [];
+        if (count($recentRequests) >= 10) {
+            session_write_close();
+            http_response_code(429);
+            echo json_encode(["status" => "error", "message" => "You're sending messages a little quickly. Please wait a moment and try again."]);
+            break;
+        }
+        $recentRequests[] = $now;
+        $_SESSION['qs_chat_requests'] = $recentRequests;
+        session_write_close();
+
+        $menuItems = [];
+        try {
+            $menuQuery = $conn->query("SELECT name, price FROM products ORDER BY id");
+            $menuItems = $menuQuery->fetchAll(PDO::FETCH_ASSOC);
+        } catch (Exception $e) {
+            // The assistant can still answer general questions if menu data is unavailable.
+        }
+
+        $menuContext = $menuItems
+            ? json_encode($menuItems, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
+            : 'Menu information is currently unavailable.';
+        $instructions = "You are QuickServe's friendly AI chat assistant. Be warm, patient, conversational, and helpful. Answer general questions as well as questions related to business. Always respond in English. If a message is written in another language or you cannot understand it confidently, kindly ask the person to resend it in English. Keep answers clear and appropriately concise.\n\n" .
+            "The person is using the " . $portal . " portal. QuickServe is a restaurant ordering and point-of-sale app. Customers can browse the menu and submit a table order; the customer ordering flow asks them to pay cash at the counter. Admins use the point-of-sale screen and dashboard. Current menu and prices (prices are in Philippine pesos): " . $menuContext . "\n\n" .
+            "Use the supplied QuickServe details when they answer a question. Do not claim you can see live orders, transactions, private records, or the internet. If asked for business information that is not included here, say so clearly and suggest checking with staff or the administrator. You may still answer general knowledge questions from your knowledge.";
+
+        $requestBody = json_encode([
+            'model' => getenv('OPENAI_MODEL') ?: 'gpt-6-luna',
+            'instructions' => $instructions,
+            'input' => $conversation,
+            'max_output_tokens' => 500,
+            'store' => false
+        ]);
+        if ($requestBody === false) {
+            http_response_code(500);
+            echo json_encode(["status" => "error", "message" => "I couldn't prepare that message. Please try again."]);
+            break;
+        }
+
+        $requestContext = stream_context_create([
+            'http' => [
+                'method' => 'POST',
+                'header' => "Content-Type: application/json\r\nAuthorization: Bearer " . $apiKey . "\r\n",
+                'content' => $requestBody,
+                'timeout' => 40,
+                'ignore_errors' => true
+            ]
+        ]);
+        $apiResponse = @file_get_contents('https://api.openai.com/v1/responses', false, $requestContext);
+        $statusLine = isset($http_response_header[0]) ? $http_response_header[0] : '';
+        preg_match('/\s([0-9]{3})\s/', $statusLine, $statusMatches);
+        $apiStatus = isset($statusMatches[1]) ? (int)$statusMatches[1] : 0;
+        $responseData = is_string($apiResponse) ? json_decode($apiResponse, true) : null;
+
+        if ($apiStatus < 200 || $apiStatus >= 300 || !is_array($responseData)) {
+            error_log('QuickServe AI chat request failed with HTTP status ' . $apiStatus . '.');
+            http_response_code(502);
+            echo json_encode(["status" => "error", "message" => "I couldn't reach the AI chat right now. Please try again in a moment."]);
+            break;
+        }
+
+        $reply = '';
+        foreach (isset($responseData['output']) && is_array($responseData['output']) ? $responseData['output'] : [] as $outputItem) {
+            if (!isset($outputItem['content']) || !is_array($outputItem['content'])) {
+                continue;
+            }
+            foreach ($outputItem['content'] as $contentItem) {
+                if (isset($contentItem['type'], $contentItem['text']) && $contentItem['type'] === 'output_text') {
+                    $reply .= $contentItem['text'];
+                }
+            }
+        }
+
+        if (trim($reply) === '') {
+            http_response_code(502);
+            echo json_encode(["status" => "error", "message" => "I couldn't create a reply just now. Please try asking again."]);
+            break;
+        }
+
+        echo json_encode(["status" => "success", "reply" => trim($reply)], JSON_UNESCAPED_UNICODE);
+        break;
+
     case 'login':
         $data = json_decode(file_get_contents("php://input"));
         $stmt = $conn->prepare("SELECT id, username, password FROM users WHERE username = ?");

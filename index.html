@@ -707,6 +707,52 @@
             </div>
         </div>
 
+        <!-- Shared friendly assistant for the customer and admin portals -->
+        <div id="chat-widget" class="chat-widget hidden">
+            <section id="chat-panel" class="chat-panel glass-panel hidden" role="dialog" aria-modal="false"
+                aria-labelledby="chat-title">
+                <header class="chat-header">
+                    <div class="chat-header-brand">
+                        <span class="chat-avatar"><i class="ph ph-sparkle" aria-hidden="true"></i></span>
+                        <div>
+                            <h2 id="chat-title">QuickServe Assistant</h2>
+                            <p>Friendly AI chat · English only</p>
+                        </div>
+                    </div>
+                    <div class="chat-header-actions">
+                        <button id="chat-clear-btn" class="btn-icon" type="button" title="Start a new chat"
+                            aria-label="Start a new chat">
+                            <i class="ph ph-arrow-counter-clockwise" aria-hidden="true"></i>
+                        </button>
+                        <button id="chat-close-btn" class="btn-icon" type="button" title="Close chat"
+                            aria-label="Close chat">
+                            <i class="ph ph-x" aria-hidden="true"></i>
+                        </button>
+                    </div>
+                </header>
+                <div id="chat-messages" class="chat-messages" role="log" aria-live="polite"
+                    aria-relevant="additions text"></div>
+                <div id="chat-suggestions" class="chat-suggestions" aria-label="Suggested messages">
+                    <button class="chat-suggestion" type="button" data-message="What can you help me with?">What can you help with?</button>
+                    <button class="chat-suggestion" type="button" data-message="What is on the QuickServe menu?">Ask about the menu</button>
+                </div>
+                <form id="chat-form" class="chat-composer">
+                    <label class="sr-only" for="chat-input">Your message in English</label>
+                    <textarea id="chat-input" rows="1" maxlength="1000" placeholder="Type your message in English…"
+                        required></textarea>
+                    <button id="chat-send-btn" class="chat-send-btn" type="submit" aria-label="Send message">
+                        <i class="ph ph-paper-plane-right" aria-hidden="true"></i>
+                    </button>
+                </form>
+                <p class="chat-footnote">AI can make mistakes. Please check important information.</p>
+            </section>
+            <button id="chat-launcher" class="chat-launcher" type="button" aria-controls="chat-panel"
+                aria-expanded="false" aria-label="Open QuickServe Assistant">
+                <i class="ph ph-chat-circle-dots" aria-hidden="true"></i>
+                <span>Chat with us</span>
+            </button>
+        </div>
+
         <!-- Toast Notifications -->
         <div id="toast-container"></div>
 
