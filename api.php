@@ -149,16 +149,48 @@ switch($action) {
                 'ignore_errors' => true
             ]
         ]);
+        error_clear_last();
         $apiResponse = @file_get_contents('https://api.openai.com/v1/responses', false, $requestContext);
+        $transportError = is_string($apiResponse) ? null : error_get_last();
         $statusLine = isset($http_response_header[0]) ? $http_response_header[0] : '';
         preg_match('/\s([0-9]{3})\s/', $statusLine, $statusMatches);
         $apiStatus = isset($statusMatches[1]) ? (int)$statusMatches[1] : 0;
         $responseData = is_string($apiResponse) ? json_decode($apiResponse, true) : null;
 
         if ($apiStatus < 200 || $apiStatus >= 300 || !is_array($responseData)) {
-            error_log('QuickServe AI chat request failed with HTTP status ' . $apiStatus . '.');
+            $apiError = isset($responseData['error']) && is_array($responseData['error']) ? $responseData['error'] : [];
+            $apiErrorCode = isset($apiError['code']) && is_string($apiError['code']) ? $apiError['code'] : '';
+            $apiErrorType = isset($apiError['type']) && is_string($apiError['type']) ? $apiError['type'] : '';
+            $requestId = '';
+            foreach (isset($http_response_header) && is_array($http_response_header) ? $http_response_header : [] as $headerLine) {
+                if (stripos($headerLine, 'x-request-id:') === 0) {
+                    $requestId = trim(substr($headerLine, strlen('x-request-id:')));
+                    break;
+                }
+            }
+            $transportMessage = isset($transportError['message']) ? substr($transportError['message'], 0, 300) : '';
+            error_log('QuickServe AI chat request failed. HTTP=' . $apiStatus . ' code=' . $apiErrorCode . ' type=' . $apiErrorType . ' request_id=' . $requestId . ' transport=' . $transportMessage);
+
+            if ($apiStatus === 401) {
+                $failureMessage = 'OpenAI rejected the API key. Check that OPENAI_API_KEY contains a valid OpenAI API key in this Render service, then deploy the change.';
+            } elseif ($apiStatus === 403) {
+                $failureMessage = 'The OpenAI project or API key does not have permission to use the configured model. Check the project and model access.';
+            } elseif ($apiStatus === 404 || $apiErrorCode === 'model_not_found') {
+                $failureMessage = 'OpenAI could not find or access the configured model. Check the OPENAI_MODEL setting and the model access for this project.';
+            } elseif ($apiStatus === 429 && in_array($apiErrorCode, ['insufficient_quota', 'billing_hard_limit_reached'], true)) {
+                $failureMessage = 'The OpenAI project has no available API quota. Check its billing and usage limits.';
+            } elseif ($apiStatus === 429) {
+                $failureMessage = 'The OpenAI project is being rate limited. Wait a little and try again.';
+            } elseif ($apiStatus === 0) {
+                $failureMessage = 'The Render server could not connect to OpenAI. Please try again later; the administrator can check the Render service logs.';
+            } elseif ($apiStatus >= 500) {
+                $failureMessage = 'OpenAI is temporarily unavailable. Please try again in a moment.';
+            } else {
+                $failureMessage = 'OpenAI rejected the chat request (HTTP ' . $apiStatus . '). The administrator can check the Render service logs for details.';
+            }
+
             http_response_code(502);
-            echo json_encode(["status" => "error", "message" => "I couldn't reach the AI chat right now. Please try again in a moment."]);
+            echo json_encode(["status" => "error", "message" => $failureMessage]);
             break;
         }
 
@@ -170,13 +202,18 @@ switch($action) {
             foreach ($outputItem['content'] as $contentItem) {
                 if (isset($contentItem['type'], $contentItem['text']) && $contentItem['type'] === 'output_text') {
                     $reply .= $contentItem['text'];
+                } elseif (isset($contentItem['type'], $contentItem['refusal']) && $contentItem['type'] === 'refusal') {
+                    $reply .= $contentItem['refusal'];
                 }
             }
         }
 
         if (trim($reply) === '') {
+            $responseStatus = isset($responseData['status']) ? $responseData['status'] : 'unknown';
+            $responseErrorCode = isset($responseData['error']['code']) ? $responseData['error']['code'] : '';
+            error_log('QuickServe AI chat returned no text. status=' . $responseStatus . ' code=' . $responseErrorCode);
             http_response_code(502);
-            echo json_encode(["status" => "error", "message" => "I couldn't create a reply just now. Please try asking again."]);
+            echo json_encode(["status" => "error", "message" => "OpenAI returned no text for this message. The administrator can check the Render service logs for details."]);
             break;
         }
 
